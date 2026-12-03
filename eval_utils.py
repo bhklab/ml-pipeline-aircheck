@@ -167,20 +167,23 @@ def NormPrecision_at_k(y_true, y_pred, y_scores, k, random_seed=42, return_per_g
 
 #-------------------------------------
 def hits_and_precision_at_k(y_true, y_pred, y_scores, k):
-    
+    """hits@k = actives among the k highest-scored molecules; precision@k = hits / k.
+
+    These are ranking metrics, so they look only at y_scores. y_pred is accepted for backwards
+    compatibility with the callers and ignored: it used to filter the top k by y_pred == 1 (i.e. by
+    y_scores > 0.5), which only dropped actives the model had already ranked correctly and reported 0
+    for a perfect ranking whenever the probabilities all sat below the threshold -- the normal case on
+    a screen with a fraction of a percent actives. Anything threshold-based belongs in TotalHits,
+    Precision and Recall instead.
+    """
     k = min(k, len(y_scores))  # Prevent index overflow
 
     top_k_idx = np.argsort(y_scores)[::-1][:k]
     top_k_true = np.array(y_true)[top_k_idx]
-    top_k_pred = np.array(y_pred)[top_k_idx]
-    
-    hits = np.sum((top_k_true == 1) & (top_k_pred == 1))
-    #predicted_positives = np.sum(top_k_pred == 1)
 
-    #precision_at_k = hits / predicted_positives if predicted_positives > 0 else 0.0
-    precision_at_k = hits / k
-    print('hits:',hits,precision_at_k)
-    return int(hits), precision_at_k
+    hits = int(np.sum(top_k_true == 1))
+    precision_at_k = hits / k if k else 0.0
+    return hits, precision_at_k
 #-------------------------------------
 
 
