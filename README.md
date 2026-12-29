@@ -149,6 +149,13 @@ comparable. `folds` therefore refuses to rebuild over existing folds unless you
 pass `--force` — rebuilding would invalidate every model already trained in that
 folder.
 
+With `cv_method: 'cluster'`, set `cv_cluster_column` to the fingerprint the
+folds are grouped on. Left unset, the code takes `ECFP4` if the file has it and
+otherwise the first known descriptor — which means the choice depends on which
+file you listed first in `train_data`. The column used is recorded in
+`folds_meta.json`, and the UMAP plots embed in that same space. Stratified folds
+ignore it; they are built from the label alone.
+
 Fold indices are **positional**, so `CVFolds/folds_meta.json` records the row
 count and a hash of the SMILES column, and `train` checks every train file
 against it. `train_ECFP4.parquet` and `train_FCFP4.parquet` hash the same and

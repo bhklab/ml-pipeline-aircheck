@@ -80,9 +80,11 @@ nrows_test: 'None'
 feature_fusion_method: ['None']
 
 
-# create_balanced_datasets
-balance_flag: False # Creating blanced train sets (True/False)
-balance_ratios: [1, 2, 4, 8]
+# Class balance is handled by train_neg_ratio (see the cross-validation section
+# below), which downsamples negatives inside each fold's training half so every
+# ratio is scored on the same held-out molecules. The old balance_flag /
+# balance_ratios keys wrote separate balanced files and are no longer set here;
+# fixes.md explains why their results were not comparable.
 #==========================================================================
 
 
@@ -212,6 +214,13 @@ hyperparameters:
 #   test_neg_fraction = 0.25        # fraction of all negatives sampled per fold's test set
 #   random_state = 42               # seed for reproducible fold construction
 cv_method: 'cluster' # 'stratified' (StratifiedKFold) or 'cluster' (Tanimoto + Agglomerative cluster-held-out folds)
+# Fingerprint column the cluster folds are grouped on (cv_method: 'cluster' only;
+# stratified folds use the label alone). Omit it and the code picks ECFP4 if the
+# file has it, else the first known descriptor -- which depends on which file is
+# listed first in train_data, so set it explicitly when fingerprints live in
+# separate files. The choice is recorded in CVFolds/folds_meta.json and the UMAP
+# plots use the same column.
+cv_cluster_column: 'ECFP4'
 Nfold: 5 # Number of folds for the Crossfold validatrion method (used only when cv_method == 'stratified')
 # Negative downsampling, applied to each CV fold's TRAINING half only -- the
 # held-out half keeps the real hit rate, which is what makes different ratios
@@ -224,8 +233,9 @@ Nfold: 5 # Number of folds for the Crossfold validatrion method (used only when 
 # to the final full-data fit and records the rows in final_fit_rows.npy.
 train_neg_ratio: 'none'
 train_neg_seed: 42  # seed for the final fit's negative sample (folds use 42 + fold index)
-# Legacy name, read only when train_neg_ratio is absent; CV-only, single value.
-cluster_fold_train_neg_ratio: 'None' # Per-fold training-set negative downsampling (applies to each CV fold's train portion, not the full training file). Number => keep all positives and sample (number * #pos) negatives, e.g. 2 means 1:2 pos:neg. 'None' disables.
+# Superseded by train_neg_ratio above; still accepted when train_neg_ratio is
+# absent, so older configs keep working. Not set here.
+# cluster_fold_train_neg_ratio: 'None' # Per-fold training-set negative downsampling (applies to each CV fold's train portion, not the full training file). Number => keep all positives and sample (number * #pos) negatives, e.g. 2 means 1:2 pos:neg. 'None' disables.
 #==========================================================================
 
 

@@ -82,10 +82,11 @@ def build_folds(config, run_folder, force=False):
         n_rows_source = len(df_label)
         y = df_label[label_col].astype(int).values
         kept_index = None
+        cluster_feature = None  # stratified folds use the label only
         cv_splits = _build_stratified_folds(y, n_splits=config['Nfold'])
 
     elif cv_method == 'cluster':
-        cluster_feature = _pick_cluster_feature(train_path)
+        cluster_feature = resolve_cluster_column(config, train_path)
         print(f"Cluster CV: using '{cluster_feature}' as the clustering feature.")
         df = pd.read_parquet(train_path, columns=[cluster_feature, label_col])
         if nrows is not None:
@@ -132,6 +133,10 @@ def build_folds(config, run_folder, force=False):
         'n_folds_built': len(cv_splits),
         'label_column': label_col,
         'smiles_column': smiles_col,
+        # What cluster folds were grouped on; null for stratified folds. Recorded
+        # because the folds are reused by every later run, which cannot re-derive
+        # this from a config that may since have changed.
+        'cluster_column': cluster_feature,
         'nrows_train': nrows,
         'source_train_file': os.path.basename(train_path),
         'source_train_path': train_path,
@@ -146,6 +151,34 @@ def build_folds(config, run_folder, force=False):
 
     print(f"Saved {len(cv_splits)} {cv_method} CV fold(s) to {out_dir}")
     return meta
+
+
+def resolve_cluster_column(config, train_path):
+    """Which fingerprint column cluster folds are built from.
+
+    `cv_cluster_column` in the config wins. Without it the historical auto-pick
+    applies: ECFP4 if the file has it, else the first known descriptor present
+    -- which means the choice depends on which file is listed first in
+    train_data, so setting it explicitly is worth doing when fingerprints live
+    in separate files.
+    """
+    import pyarrow.parquet as pq
+    from model_utils import VALID_DESCRIPTORS, _pick_cluster_feature
+
+    requested = config.get('cv_cluster_column')
+    if not requested:
+        return _pick_cluster_feature(train_path)
+
+    requested = str(requested)
+    available = pq.ParquetFile(train_path).schema_arrow.names
+    if requested not in available:
+        known = [c for c in VALID_DESCRIPTORS if c in available]
+        raise ValueError(
+            f"cv_cluster_column is '{requested}' but {os.path.basename(train_path)} "
+            f"has no such column. Descriptor columns in that file: "
+            f"{known or 'none of the known descriptors'}."
+        )
+    return requested
 
 
 def _write_fold_summary(out_dir, cv_splits, y):

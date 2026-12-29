@@ -797,7 +797,9 @@ def plot_cv_folds_umap(config, RunFolderName):
             f"CV splits not found at {cv_splits_path}. Run create_cv_folds first."
         )
 
-    feature_column = _pick_cluster_feature(train_path)
+    # Honour cv_cluster_column so the embedding uses the same space the folds
+    # were clustered in; falls back to the historical auto-pick when unset.
+    feature_column = config.get('cv_cluster_column') or _pick_cluster_feature(train_path)
     print(f"UMAP plot: using '{feature_column}' as the embedding feature.")
 
     df = pd.read_parquet(train_path, columns=[feature_column, label_col])

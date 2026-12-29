@@ -180,6 +180,14 @@ def _load_column(config, train_path, column_name, label_column_train,
         X_df, Y_df = load_data(train_path, [column_name], label_column_train,
                                nrows_train)
 
+    # Drop the rows the folds excluded BEFORE stacking. Cluster folds are built
+    # after dropping rows with a missing fingerprint or label, and np.stack on a
+    # column that still holds those nulls raises "all input arrays must have the
+    # same shape" -- so the filter has to come first, not after.
+    if kept_index is not None:
+        X_df = X_df.iloc[kept_index]
+        Y_df = Y_df.iloc[kept_index]
+
     X_array = np.stack(X_df[column_name])
     Y_binary = np.stack(Y_df.iloc[:, 0])
 
@@ -187,16 +195,12 @@ def _load_column(config, train_path, column_name, label_column_train,
     if any(m in regressor_models for m in model_names) and regression_column_train:
         _, Y_cont = load_data(train_path, [column_name], regression_column_train,
                               nrows_train)
+        if kept_index is not None:
+            Y_cont = Y_cont.iloc[kept_index]
         Y_regression = np.stack(Y_cont.iloc[:, 0]).astype(float)
         # LABEL=0 rows often have no assay-derived score; 0 is the agreed
         # meaning of "no signal" and keeps .fit() from crashing on NaN.
         Y_regression = np.nan_to_num(Y_regression, nan=0.0)
-
-    if kept_index is not None:
-        X_array = X_array[kept_index]
-        Y_binary = Y_binary[kept_index]
-        if Y_regression is not None:
-            Y_regression = Y_regression[kept_index]
 
     return X_array, Y_binary, Y_regression
 
