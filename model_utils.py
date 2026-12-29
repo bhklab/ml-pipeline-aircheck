@@ -48,7 +48,12 @@ def _log_training_failure(RunFolderName, train_filename, model_name, column_name
           f"{type(exc).__name__}: {exc}")
 #==============================================================================
 #==============================================================================
-def get_model(model_name, best_params={}, input_shape=20):
+def get_model(model_name, best_params=None, input_shape=20):
+    # Copy before use: several branches below inject keys (loss, probability,
+    # input_shape) and the caller's dict is usually config['hyperparameters'],
+    # so mutating it would leak those into the config and into results rows --
+    # and would carry one column's input_shape over to the next.
+    best_params = dict(best_params) if best_params else {}
     if model_name == 'rf':
         return RandomForestClassifier(**best_params) if best_params else RandomForestClassifier()
     elif model_name == 'lr':
@@ -901,7 +906,8 @@ def plot_cv_folds_umap(config, RunFolderName):
 #==============================================================================
 def cross_validate_and_save_models(config, X_train_array, Y_train_array, model_name, model_subfolder, Nfold, get_model, train_model, evaluate_model, best_params,
                                    train_path=None, train_filename=None, column_name=None,
-                                   Y_eval_array=None):
+                                   Y_eval_array=None, run_folder=None, name_prefix=None,
+                                   row_filter=None):
     """
     Perform cross-validation using pre-built fold splits, save fold models, and return average metrics.
 
@@ -925,7 +931,9 @@ def cross_validate_and_save_models(config, X_train_array, Y_train_array, model_n
     if Y_eval_array is None:
         Y_eval_array = Y_train_array
 
-    RunFolderName = os.path.dirname(model_subfolder)
+    # run_folder is passed explicitly by run_steps.py, where models live two
+    # levels down (Models/<combo>/<variant>/) so dirname would not find CVFolds.
+    RunFolderName = run_folder or os.path.dirname(model_subfolder)
     cv_splits_path = os.path.join(RunFolderName, 'CVFolds', 'cv_splits.pkl')
     with open(cv_splits_path, 'rb') as f:
         cv_splits = pickle.load(f)
@@ -945,6 +953,11 @@ def cross_validate_and_save_models(config, X_train_array, Y_train_array, model_n
         df_meta_train = pd.read_parquet(train_path, columns=[smiles_col, label_col])
         if nrows_train is not None:
             df_meta_train = df_meta_train.head(nrows_train)
+        # row_filter is the folds' surviving-row positions (cluster CV drops rows
+        # with a missing fingerprint/label). Applying it here keeps SMILES aligned
+        # with X_train_array and with the fold indices.
+        if row_filter is not None:
+            df_meta_train = df_meta_train.iloc[row_filter]
         df_meta_train = df_meta_train.reset_index(drop=True)
 
     fold_metrics = []
@@ -1024,7 +1037,8 @@ def cross_validate_and_save_models(config, X_train_array, Y_train_array, model_n
                 fold_meta["y_pred"] = ypred_i
                 fold_meta["y_prob"] = yprob_i
 
-                base = f"{train_filename}_{model_name}_{column_name}_fold{fold_idx + 1}"
+                stem = name_prefix or f"{train_filename}_{model_name}_{column_name}"
+                base = f"{stem}_fold{fold_idx + 1}"
                 out_path = os.path.join(cv_results_dir, f"{base}_predictions.parquet")
                 sorted_path = os.path.join(cv_results_dir, f"{base}_predictions_sorted.parquet")
                 fold_meta.to_parquet(out_path, index=False)
@@ -1070,7 +1084,8 @@ def cross_validate_and_save_models(config, X_train_array, Y_train_array, model_n
             mean_df["y_pred"] = (mean_df["y_prob"] > threshold).astype(int)
             mean_df["fold_count"] = count_prob[appeared]
 
-            base = f"{train_filename}_{model_name}_{column_name}_mean"
+            stem = name_prefix or f"{train_filename}_{model_name}_{column_name}"
+            base = f"{stem}_mean"
             out_path = os.path.join(cv_results_dir, f"{base}_predictions.parquet")
             sorted_path = os.path.join(cv_results_dir, f"{base}_predictions_sorted.parquet")
             mean_df.to_parquet(out_path, index=False)

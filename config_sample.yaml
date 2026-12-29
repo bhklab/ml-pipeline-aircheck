@@ -11,7 +11,7 @@
 
 run_name: "Results" # Run Name (used for folder naming; avoid spaces/special characters)
 
-experiment_name: "TestExp" # Experiment Name
+experiment_name: "TestExp" # Experiment Name (only used for MLflow logging)
 
 #==========================================================================
 protein_name: "X" # Protein Name
@@ -164,6 +164,22 @@ parallel_pin_threads: True
 # Default hyperparameters used when hyperparameters_tuning == 'none'.
 # Reasonable starting points for binary classification on imbalanced fingerprint data.
 # Adjust per protein/dataset as needed; tuning modes ignore these.
+# Each model takes either one dict of parameters (below) or, with run_steps.py,
+# a LIST of variants so several settings are trained in a single pass:
+#
+#   hyperparameters:
+#     rf:
+#       - tag: shallow
+#         params: {n_estimators: 500, max_depth: 20}
+#       - tag: deep
+#         params: {n_estimators: 2000, max_depth: 50}
+#
+# Only what is under `params` reaches the model constructor -- the tag must stay
+# outside it, since scikit-learn rejects an unexpected keyword. Each variant gets
+# its own folder under Models/<train>_<model>_<column>/ (named by its tag, or
+# v1, v2, ... when untagged) and its own row in cv_results.csv, so two settings
+# can be compared instead of overwriting each other. Omit the tag and the folder
+# is numbered; the config that produced it is saved inside either way.
 hyperparameters:
   rf:           {n_estimators: 500, max_depth: 20, min_samples_split: 5, min_samples_leaf: 2, max_features: 'sqrt', class_weight: 'balanced', n_jobs: -1, random_state: 42}
   lr:           {C: 1.0, penalty: 'l2', solver: 'liblinear', class_weight: 'balanced', max_iter: 2000, random_state: 42}
@@ -233,6 +249,11 @@ crossvalidation_column: [CV_AreaHitsAtK, CV_AreaHitsAtK_norm, CV_LogWeightedHits
 #==========================================================================
 Fusion: 'Y' # Running model fusion (N:for no, Y: for yes)
 num_top_models: 2
+# run_steps.py only: how many variants of one (train file, model, column) may be
+# copied into SelectedModels_CV / SelectedModels_Test. 1 keeps the best setting
+# of each model so a top-5 is five different models rather than five tunings of
+# one; 'none' lets them all through. The ranked CSV always lists every variant.
+max_variants_per_combo: 1
 # Methods to apply when Fusion is enabled. Any subset of [mean, max, weighted].
 # 'weighted' trains a logistic-regression meta-learner on the best CV fold
 # (chosen by mean Hit@200 across the top models) and saves its weights to

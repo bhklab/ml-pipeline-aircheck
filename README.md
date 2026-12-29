@@ -4,12 +4,29 @@
 
 The AIRCHECK ML Pipeline is a modular machine learning pipeline for model training, evaluation, screening, model selection, and model fusion on imbalanced fingerprint datasets. This version adds cluster-held-out cross-validation, per-fold + mean CV prediction artifacts, p-value/enrichment curves, weighted fusion, regression-model support, optional Optuna HPO, optional process-level parallelism, and a resilience layer that records per-combo / per-fold failures without taking down the run.
 
+## Two ways to run
+
+**`run_steps.py` (recommended)** runs one step at a time against a shared run
+folder, so a large experiment can be built up over several passes instead of one
+long run. See [Step-by-step runs](#step-by-step-runs-run_stepspy).
+
+**`aircheck_pipeline.py`** runs every step in one pass from a single config. It
+is the original entry point and is kept for existing workflows.
+
 ## Project Structure (code)
 
 ```
 aircheck_ml_pipeline/
-├── aircheck_pipeline.py                  # Main entry point — orchestrates every step
+├── run_steps.py                          # Step runner — folds / train / test / select, one step per invocation
+├── aircheck_pipeline.py                  # Original all-in-one entry point
 ├── config.yaml                           # All pipeline settings
+│
+├── steps_train.py                        # Train step: variant planning, skip-if-trained, CV + final fit
+├── steps_test.py                         # Test step: evaluates only variants not yet scored
+├── steps_select.py                       # Model selection on CV and on test
+├── variant_utils.py                      # Variant expansion, recipe identity, Models/ layout
+├── results_store.py                      # cv_results.csv / test_results.csv (upsert by key)
+├── folds_utils.py                        # Fold building + the folds_meta.json reuse contract
 │
 ├── data_utils.py                         # Data loading, fingerprint parsing, balanced-set creation, feature fusion
 ├── model_utils.py                        # get_model / train_model, CV folds, CV training, final fit, parallel dispatcher
@@ -97,6 +114,97 @@ aircheck_ml_pipeline/
     ├── fusion_weighted_sorted_{test}.parquet
     └── {test}_fusion_hit_curve.png                          # Overlay of all enabled fusion curves vs random baseline
 ```
+
+## Step-by-step runs (`run_steps.py`)
+
+`run_name` identifies an **experiment**, not a single run. Every step writes into
+that one run folder, so training can be split across several invocations with
+different configs and still be ranked as a whole.
+
+```bash
+python run_steps.py folds       --config config.yaml   # once per dataset
+python run_steps.py train       --config config_rf_all_fingerprints.yaml
+python run_steps.py train       --config config_many_models_ecfp4.yaml
+python run_steps.py select-cv   --config config.yaml   # works with no test file
+python run_steps.py test        --config config.yaml
+python run_steps.py select-test --config config.yaml
+python run_steps.py status      --config config.yaml   # what the folder holds
+```
+
+| Step | Does | Writes |
+| --- | --- | --- |
+| `folds` | fold indices + UMAP plots, built once | `CVFolds/` |
+| `train` | every (model, column, variant) in the config | `cv_results.csv`, `Models/`, `CVResults/` |
+| `plot-cv` | CV hit curves | `CVResults/*.png` |
+| `select-cv` | ranks on CV, copies the winners | `SelectedModels_CV/` |
+| `test` | only (variant, test file) pairs not yet scored | `test_results.csv`, `Predictions/` |
+| `plot-test` | hit, p-value and enrichment curves | `Predictions/*.png` |
+| `select-test` | ranks on test metrics, per test file | `SelectedModels_Test/<test file>/` |
+
+### Folds are built once and reused
+
+Models trained on different fingerprints, with different algorithms, on
+different days are all scored on the same splits, so their CV numbers are
+comparable. `folds` therefore refuses to rebuild over existing folds unless you
+pass `--force` — rebuilding would invalidate every model already trained in that
+folder.
+
+Fold indices are **positional**, so `CVFolds/folds_meta.json` records the row
+count and a hash of the SMILES column, and `train` checks every train file
+against it. `train_ECFP4.parquet` and `train_FCFP4.parquet` hash the same and
+share folds; a file whose rows were filtered or reordered is refused rather than
+silently re-indexed.
+
+### Results tables
+
+Two tables, each upserted on its own key, so a step refreshes rows instead of
+appending duplicates:
+
+- `cv_results.csv` — one row per variant, keyed on
+  `(TrainFileName, ModelType, ColumnName, Variant)`.
+- `test_results.csv` — one row per variant per test file, keyed on the same plus
+  `TestFile`.
+
+The test step no longer reads and rewrites the training table, so running it
+twice cannot multiply the rows. It evaluates only pairs missing from
+`test_results.csv`; pass `--retest` to redo them.
+
+Rows carry identity, hyperparameters and metrics. The full config lives in
+`Models/<combo>/<variant>/config.yaml` and in a per-invocation snapshot under
+`Configs/`, which keeps the tables narrow enough to compare across runs.
+
+### Variants
+
+Several parameter settings for one model become separate variants — separate
+folders, separate rows, ranked against each other:
+
+```yaml
+hyperparameters:
+  rf:
+    - tag: shallow
+      params: {n_estimators: 500, max_depth: 20}
+    - tag: deep
+      params: {n_estimators: 2000, max_depth: 50}
+```
+
+```
+Models/train_ECFP4_rf_ECFP4/
+    shallow/   recipe.json  config.yaml  model.pkl  model_fold1.pkl ...
+    deep/      ...
+    v1/        an untagged setting, numbered in the order it was run
+```
+
+A variant is identified by its *recipe*: HPO mode, the explicit parameters, the
+Optuna settings, fold downsampling and the regression target — everything that
+determines the fitted model. `train` compares the current recipe against the
+`recipe.json` files already present and **skips** a match, so an accidental
+re-run costs nothing and cannot put two copies of one model into the selection.
+Pass `--force` to retrain in place. Anything unreadable or different counts as
+new, so a model is never overwritten unexpectedly.
+
+`max_variants_per_combo` (default 1) caps how many variants of one combo reach
+the selection folder, so a top-5 is five different models rather than five
+tunings of one. The ranked CSV beside it always lists every variant.
 
 ## Key Features
 
