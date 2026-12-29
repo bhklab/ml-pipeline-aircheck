@@ -140,6 +140,30 @@ python run_steps.py status      --config config.yaml   # what the folder holds
 | `test` | only (variant, test file) pairs not yet scored | `test_results.csv`, `Predictions/` |
 | `plot-test` | hit, p-value and enrichment curves | `Predictions/*.png` |
 | `select-test` | ranks on test metrics, per test file | `SelectedModels_Test/<test file>/` |
+| `plot-best` | overlays the selected models' hit curves | `SelectedModels_Test/<test file>/*.png` |
+| `fusion` | combines the selected models' test predictions | `Fusion/<test file>/` |
+| `plot-fusion` | hit curves for the fusion outputs | `Fusion/<test file>/*.png` |
+
+### Fusion (test data only)
+
+`plot-best`, `fusion` and `plot-fusion` all work from test predictions, so each
+stops with a message instead of an error when `test_data` is empty, the `test`
+step has not run, or nothing has been selected yet:
+
+```
+fusion: no test_results.csv — run the 'test' step first.
+```
+
+Fusion combines the prediction parquets the `test` step already wrote rather
+than reloading the test file and re-predicting once per model, so it is fast and
+always agrees with `test_results.csv`. `fusion_method` accepts any of `mean`,
+`max` and `weighted`; weighted fits a logistic regression on the CV fold where
+the selected models do best on average, and writes its coefficients to
+`fusion_weights.csv` beside the outputs.
+
+Because CV fold indices are only consistent within one train file, weighted
+fusion uses the train file most of the selected models share, and says so when
+they span several.
 
 ### Folds are built once and reused
 

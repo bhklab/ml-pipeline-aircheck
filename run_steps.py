@@ -9,6 +9,7 @@ several runs instead of one long pass:
     python run_steps.py select-cv   --config config.yaml
     python run_steps.py test        --config config.yaml
     python run_steps.py select-test --config config.yaml
+    python run_steps.py fusion      --config config.yaml
 
 `run_name` identifies the EXPERIMENT, not a single run. Every step above writes
 into that one run folder, folds are built once and reused by every later train
@@ -146,6 +147,30 @@ def step_select_test(args):
     run_select_test(config, run_folder)
 
 
+def step_plot_best(args):
+    """Overlay the selected models' hit curves, per test file."""
+    from steps_fusion import run_plot_best
+
+    config, run_folder, _ = load_run(args.config, 'plot-best')
+    run_plot_best(config, run_folder)
+
+
+def step_fusion(args):
+    """Combine the selected models' test predictions."""
+    from steps_fusion import run_fusion
+
+    config, run_folder, run_id = load_run(args.config, 'fusion')
+    run_fusion(config, run_folder, run_id)
+
+
+def step_plot_fusion(args):
+    """Hit curves for the fusion outputs."""
+    from steps_fusion import run_plot_fusion
+
+    config, run_folder, _ = load_run(args.config, 'plot-fusion')
+    run_plot_fusion(config, run_folder)
+
+
 def step_plot_cv(args):
     from eval_utils import plot_cv_hit_curves
 
@@ -208,6 +233,9 @@ STEPS = {
     'test': step_test,
     'select-cv': step_select_cv,
     'select-test': step_select_test,
+    'plot-best': step_plot_best,
+    'fusion': step_fusion,
+    'plot-fusion': step_plot_fusion,
     'plot-cv': step_plot_cv,
     'plot-test': step_plot_test,
     'status': step_status,
@@ -226,6 +254,9 @@ def build_parser():
             "  select-cv    rank trained variants on CV, copy the winners\n"
             "  test         score variants not yet evaluated on the test data\n"
             "  select-test  rank on test metrics, copy the winners\n"
+            "  plot-best    overlay the selected models' hit curves (test)\n"
+            "  fusion       combine the selected models' test predictions\n"
+            "  plot-fusion  hit curves for the fusion outputs\n"
             "  plot-cv      CV hit curves\n"
             "  plot-test    test hit curves, p-value and enrichment curves\n"
             "  status       what this run folder currently holds\n"
