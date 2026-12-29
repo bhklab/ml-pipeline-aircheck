@@ -36,7 +36,69 @@ CONFIG_FILENAME = "config.yaml"
 # Keys that may appear beside `params` in a variant entry. Everything under
 # `params` goes to the model constructor untouched, so metadata must never
 # live there -- scikit-learn raises TypeError on an unexpected keyword.
-VARIANT_META_KEYS = ("tag", "params")
+VARIANT_META_KEYS = ("tag", "params", "train_neg_ratio")
+
+# Sentinel for "no downsampling": keep every negative.
+RATIO_FULL = None
+
+
+def resolve_neg_ratios(config):
+    """The negative-downsampling ratios to train, as a list.
+
+        train_neg_ratio: [none, 1, 2]   -> [None, 1.0, 2.0]   (three variants)
+        train_neg_ratio: 5              -> [5.0]
+        (absent)                        -> falls back to the legacy
+                                           cluster_fold_train_neg_ratio, else [None]
+
+    None means "keep every negative". A ratio of n keeps all positives and n
+    negatives per positive in each fold's TRAINING half; the held-out half is
+    never touched, which is what makes the ratios comparable to each other.
+    """
+    if 'train_neg_ratio' in config:
+        raw = config['train_neg_ratio']
+    else:
+        # Legacy name; it only ever applied to CV folds, never to the final fit.
+        raw = config.get('cluster_fold_train_neg_ratio', None)
+
+    values = raw if isinstance(raw, (list, tuple)) else [raw]
+    ratios = []
+    for value in values:
+        ratios.append(_normalize_ratio(value))
+
+    # Preserve order, drop duplicates (ratio is part of a variant's identity).
+    seen, unique = set(), []
+    for ratio in ratios:
+        if ratio not in seen:
+            seen.add(ratio)
+            unique.append(ratio)
+    return unique or [RATIO_FULL]
+
+
+def _normalize_ratio(value):
+    if value is None:
+        return RATIO_FULL
+    if isinstance(value, str):
+        if value.strip().lower() in ('none', 'full', 'all', ''):
+            return RATIO_FULL
+        try:
+            value = float(value)
+        except ValueError as exc:
+            raise ValueError(
+                f"train_neg_ratio must be a number or 'none', got {value!r}"
+            ) from exc
+    value = float(value)
+    if value <= 0:
+        raise ValueError(f"train_neg_ratio must be > 0 or 'none', got {value}")
+    return value
+
+
+def ratio_label(ratio):
+    """Readable name for a ratio, used when auto-tagging variants."""
+    if ratio is None:
+        return "negfull"
+    if float(ratio).is_integer():
+        return f"neg{int(ratio)}"
+    return f"neg{ratio}".replace('.', 'p')
 
 
 def expand_model_variants(config, model_name):
@@ -50,35 +112,61 @@ def expand_model_variants(config, model_name):
           - {tag: deep,    params: {n_estimators: 2000}}
 
     The flat dict is the historical form and still means exactly what it used
-    to. Returns a list of {'tag': str|None, 'params': dict}.
+    to. A variant may also carry its own train_neg_ratio; otherwise the
+    config-level train_neg_ratio list applies and CROSSES with the parameter
+    variants (two parameter sets x three ratios = six variants).
+
+    Returns a list of {'tag': str|None, 'params': dict, 'train_neg_ratio': ...}.
     """
     hyperparameters = config.get('hyperparameters') or {}
     entry = hyperparameters.get(model_name, {})
 
     if entry is None:
-        return [{'tag': None, 'params': {}}]
-
-    if isinstance(entry, dict):
+        base = [{'tag': None, 'params': {}, 'train_neg_ratio': 'inherit'}]
+    elif isinstance(entry, dict):
         # Flat dict of scikit-learn parameters, or a single {tag, params} entry.
         if any(k in entry for k in VARIANT_META_KEYS):
-            return [_normalize_variant_entry(entry, model_name)]
-        return [{'tag': None, 'params': dict(entry)}]
-
-    if isinstance(entry, list):
+            base = [_normalize_variant_entry(entry, model_name)]
+        else:
+            base = [{'tag': None, 'params': dict(entry),
+                     'train_neg_ratio': 'inherit'}]
+    elif isinstance(entry, list):
         if not entry:
-            return [{'tag': None, 'params': {}}]
-        variants = [_normalize_variant_entry(item, model_name) for item in entry]
-        tags = [v['tag'] for v in variants if v['tag']]
-        if len(tags) != len(set(tags)):
-            raise ValueError(
-                f"hyperparameters['{model_name}'] has duplicate tags: {tags}"
-            )
-        return variants
+            base = [{'tag': None, 'params': {}, 'train_neg_ratio': 'inherit'}]
+        else:
+            base = [_normalize_variant_entry(item, model_name) for item in entry]
+            tags = [v['tag'] for v in base if v['tag']]
+            if len(tags) != len(set(tags)):
+                raise ValueError(
+                    f"hyperparameters['{model_name}'] has duplicate tags: {tags}"
+                )
+    else:
+        raise ValueError(
+            f"hyperparameters['{model_name}'] must be a dict or a list of dicts, "
+            f"got {type(entry).__name__}"
+        )
 
-    raise ValueError(
-        f"hyperparameters['{model_name}'] must be a dict or a list of dicts, "
-        f"got {type(entry).__name__}"
-    )
+    return _cross_with_ratios(base, resolve_neg_ratios(config))
+
+
+def _cross_with_ratios(base_variants, config_ratios):
+    """Expand variants that did not set their own ratio across the config list."""
+    expanded = []
+    for variant in base_variants:
+        own = variant.get('train_neg_ratio', 'inherit')
+        if own != 'inherit':
+            expanded.append({**variant, 'train_neg_ratio': own})
+            continue
+
+        for ratio in config_ratios:
+            tag = variant['tag']
+            # Only decorate the name when the ratio actually distinguishes
+            # variants, so a single-ratio config keeps the names you chose.
+            if len(config_ratios) > 1:
+                suffix = ratio_label(ratio)
+                tag = f"{tag}_{suffix}" if tag else suffix
+            expanded.append({**variant, 'tag': tag, 'train_neg_ratio': ratio})
+    return expanded
 
 
 def _normalize_variant_entry(item, model_name):
@@ -87,6 +175,9 @@ def _normalize_variant_entry(item, model_name):
             f"Each variant of hyperparameters['{model_name}'] must be a dict, "
             f"got {type(item).__name__}"
         )
+    ratio = (_normalize_ratio(item['train_neg_ratio'])
+             if 'train_neg_ratio' in item else 'inherit')
+
     if 'params' in item:
         params = item.get('params') or {}
         if not isinstance(params, dict):
@@ -103,9 +194,9 @@ def _normalize_variant_entry(item, model_name):
             )
         tag = item.get('tag')
     else:
-        # {tag: x, n_estimators: 500} -- tolerated, tag stripped from params.
+        # {tag: x, n_estimators: 500} -- tolerated, metadata stripped from params.
         tag = item.get('tag')
-        params = {k: v for k, v in item.items() if k != 'tag'}
+        params = {k: v for k, v in item.items() if k not in VARIANT_META_KEYS}
 
     if tag is not None:
         tag = str(tag)
@@ -114,10 +205,10 @@ def _normalize_variant_entry(item, model_name):
                 f"variant tag {tag!r} may only contain letters, digits, dot, "
                 f"underscore and hyphen (it becomes a folder name)."
             )
-    return {'tag': tag, 'params': dict(params)}
+    return {'tag': tag, 'params': dict(params), 'train_neg_ratio': ratio}
 
 
-def build_recipe(config, model_name, variant_params):
+def build_recipe(config, model_name, variant_params, train_neg_ratio=RATIO_FULL):
     """Normalized identity of one variant: what determines the fitted model.
 
     Deliberately excluded: binary_threshold / regression_threshold (scoring
@@ -152,10 +243,8 @@ def build_recipe(config, model_name, variant_params):
         if variant_params:
             recipe['params'] = _canonical(variant_params)
 
-    neg_ratio = config.get('cluster_fold_train_neg_ratio', None)
-    if isinstance(neg_ratio, str) and neg_ratio.lower() == 'none':
-        neg_ratio = None
-    recipe['cluster_fold_train_neg_ratio'] = neg_ratio
+    # Part of the identity: two ratios are two models, never one folder.
+    recipe['train_neg_ratio'] = train_neg_ratio
 
     regressor_models = config.get('regressor_models', []) or []
     if model_name in regressor_models:

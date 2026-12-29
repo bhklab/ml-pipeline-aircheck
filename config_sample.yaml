@@ -213,6 +213,18 @@ hyperparameters:
 #   random_state = 42               # seed for reproducible fold construction
 cv_method: 'cluster' # 'stratified' (StratifiedKFold) or 'cluster' (Tanimoto + Agglomerative cluster-held-out folds)
 Nfold: 5 # Number of folds for the Crossfold validatrion method (used only when cv_method == 'stratified')
+# Negative downsampling, applied to each CV fold's TRAINING half only -- the
+# held-out half keeps the real hit rate, which is what makes different ratios
+# comparable to each other. See fixes.md for why this replaced balance_flag.
+# A number keeps all positives and (number * #pos) negatives; 'none' keeps all.
+# With run_steps.py this may be a LIST, which trains one variant per ratio:
+#   train_neg_ratio: [none, 1, 2]     ->  negfull / neg1 / neg2
+# It crosses with the hyperparameter variants, so 2 parameter sets x 3 ratios
+# = 6 variants per model and column. run_steps.py also applies the same ratio
+# to the final full-data fit and records the rows in final_fit_rows.npy.
+train_neg_ratio: 'none'
+train_neg_seed: 42  # seed for the final fit's negative sample (folds use 42 + fold index)
+# Legacy name, read only when train_neg_ratio is absent; CV-only, single value.
 cluster_fold_train_neg_ratio: 'None' # Per-fold training-set negative downsampling (applies to each CV fold's train portion, not the full training file). Number => keep all positives and sample (number * #pos) negatives, e.g. 2 means 1:2 pos:neg. 'None' disables.
 #==========================================================================
 

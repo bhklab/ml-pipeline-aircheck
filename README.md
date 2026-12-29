@@ -206,6 +206,28 @@ new, so a model is never overwritten unexpectedly.
 the selection folder, so a top-5 is five different models rather than five
 tunings of one. The ranked CSV beside it always lists every variant.
 
+### Class balance (`train_neg_ratio`)
+
+Negative downsampling happens inside each fold, on the **training half only**:
+
+```yaml
+train_neg_ratio: [none, 1, 2]
+```
+
+That trains three variants — `negfull`, `neg1`, `neg2` — all scored on identical
+held-out molecules, so the difference between them is attributable to the ratio.
+The same ratio is applied to the final full-data fit, with the sampled rows
+recorded in `final_fit_rows.npy`, so the model you screen with matches the CV
+numbers reported beside it.
+
+The ratio crosses with the hyperparameter variants: two parameter sets × three
+ratios = six variants per model and column.
+
+This replaces `balance_flag` / `balance_ratios`, which wrote separate balanced
+files and compared models across *different* evaluation sets. See
+[fixes.md](fixes.md) for why those results were not comparable. The old keys
+still work in `aircheck_pipeline.py` and are ignored by `run_steps.py`.
+
 ## Key Features
 
 - **Multiple ML models** — classifiers (`rf`, `lr`, `sgd`, `svc`, `nb`, `dt`, `knn`, `gb`, `ada`, `bag`, `mlp`, `lgbm`, `catboost`, `tf_ff`, `tf_cnn1D`) and regressors (`lgbmregressor`, `rfregressor`, `xgbregressor`, `catboostregressor`, `ridge`).

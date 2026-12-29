@@ -152,7 +152,8 @@ def _plan_column(config, run_folder, train_filename, column_name, model_names,
     plan = []
     for model_name in model_names:
         for variant in expand_model_variants(config, model_name):
-            recipe = build_recipe(config, model_name, variant['params'])
+            recipe = build_recipe(config, model_name, variant['params'],
+                                  train_neg_ratio=variant['train_neg_ratio'])
             matched = find_variant(run_folder, train_filename, model_name,
                                    column_name, recipe)
             plan.append({
@@ -160,6 +161,7 @@ def _plan_column(config, run_folder, train_filename, column_name, model_names,
                 'combo': combo_name(train_filename, model_name, column_name),
                 'tag': variant['tag'],
                 'params': variant['params'],
+                'train_neg_ratio': variant['train_neg_ratio'],
                 'recipe': recipe,
                 'variant_id': matched,
                 'status': 'existing' if (matched and not force) else (
@@ -255,11 +257,14 @@ def _train_one_variant(config, run_folder, run_id, train_path, train_filename,
             run_folder=run_folder,
             name_prefix=prefix,
             row_filter=kept_index,
+            train_neg_ratio=item['train_neg_ratio'],
         )
 
         train_and_save_final_model(
             config, X_array, Y_fit, model_name, variant_dir,
             get_model, train_model, best_params,
+            train_neg_ratio=item['train_neg_ratio'],
+            Y_eval_array=Y_binary,
         )
 
         row = {
@@ -269,6 +274,8 @@ def _train_one_variant(config, run_folder, run_id, train_path, train_filename,
             'Variant': variant_id,
             'VariantTag': item['tag'] or '',
             'HPOMode': hpo_mode,
+            'TrainNegRatio': ('full' if item['train_neg_ratio'] is None
+                              else item['train_neg_ratio']),
             'UsedHyperParameters': best_params,
             'ModelPath': variant_dir,
             'TrainPath': train_path,

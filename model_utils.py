@@ -907,7 +907,7 @@ def plot_cv_folds_umap(config, RunFolderName):
 def cross_validate_and_save_models(config, X_train_array, Y_train_array, model_name, model_subfolder, Nfold, get_model, train_model, evaluate_model, best_params,
                                    train_path=None, train_filename=None, column_name=None,
                                    Y_eval_array=None, run_folder=None, name_prefix=None,
-                                   row_filter=None):
+                                   row_filter=None, train_neg_ratio='config'):
     """
     Perform cross-validation using pre-built fold splits, save fold models, and return average metrics.
 
@@ -970,9 +970,21 @@ def cross_validate_and_save_models(config, X_train_array, Y_train_array, model_n
     # Optional per-fold negative downsampling. If set, keep all positives in the fold's
     # training set and randomly subsample negatives so that #neg = ratio * #pos.
     # Test fold is unaffected.
-    cluster_fold_train_neg_ratio = config.get('cluster_fold_train_neg_ratio', None)
-    if isinstance(cluster_fold_train_neg_ratio, str) and cluster_fold_train_neg_ratio.lower() == 'none':
-        cluster_fold_train_neg_ratio = None
+    # run_steps.py passes the variant's own ratio; the legacy config keys are the
+    # fallback for aircheck_pipeline.py. Ratios are per variant because the ratio
+    # is part of what defines a trained model.
+    if train_neg_ratio == 'config':
+        train_neg_ratio = config.get(
+            'train_neg_ratio', config.get('cluster_fold_train_neg_ratio', None)
+        )
+        if isinstance(train_neg_ratio, (list, tuple)):
+            train_neg_ratio = train_neg_ratio[0] if train_neg_ratio else None
+    if isinstance(train_neg_ratio, str) and train_neg_ratio.strip().lower() in (
+            'none', 'full', 'all', ''):
+        train_neg_ratio = None
+    cluster_fold_train_neg_ratio = (
+        float(train_neg_ratio) if train_neg_ratio is not None else None
+    )
 
     for fold_idx, (train_idx, test_idx) in enumerate(cv_splits):
         # Per-fold failures (single-class fold, fit error, NaN loss, save error)
@@ -985,9 +997,10 @@ def cross_validate_and_save_models(config, X_train_array, Y_train_array, model_n
             # CrossVal_label_test; for regressors it is the binary LABEL.
             CrossVal_eval_test = Y_eval_array[test_idx]
 
-            # Per-fold negative downsampling only applies to binary classifiers; the
-            # logic relies on a 0/1 label. Skip silently for regressors.
-            if cluster_fold_train_neg_ratio is not None and not is_regressor:
+            # Downsampling keys off the binary LABEL in Y_eval_array, which exists
+            # for regressors too, so it applies to them as well -- it used to be
+            # skipped for them, which silently ignored the configured ratio.
+            if cluster_fold_train_neg_ratio is not None:
                 rng = np.random.default_rng(42 + fold_idx)
                 pos_local_idx = np.where(Y_eval_array[train_idx] == 1)[0]
                 neg_local_idx = np.where(Y_eval_array[train_idx] == 0)[0]
@@ -1109,26 +1122,51 @@ def cross_validate_and_save_models(config, X_train_array, Y_train_array, model_n
     return avg_metrics
 #==============================================================================
 #==============================================================================
-def train_and_save_final_model(config, X_train_array, Y_train_array, model_name, model_subfolder, get_model, train_model, best_params):
+def train_and_save_final_model(config, X_train_array, Y_train_array, model_name, model_subfolder, get_model, train_model, best_params,
+                               train_neg_ratio=None, Y_eval_array=None):
     """
-    Trains the final model and saves it to the specified folder.
+    Trains the final model on the whole training set and saves it.
 
     Parameters:
     - X_train_array: np.ndarray — training features
-    - Y_train_array: np.ndarray — training labels
+    - Y_train_array: np.ndarray — training labels (continuous for regressors)
     - model_name: str — name of the model to initialize
     - model_subfolder: str — folder path to save the model
     - get_model: function to get model instance
     - train_model: function to train a model
+    - train_neg_ratio: float or None — keep all positives and this many negatives
+      per positive, drawn from the full training set. Applying the same ratio the
+      CV folds used is what keeps the saved model consistent with the CV metrics
+      reported beside it; None keeps every negative.
+    - Y_eval_array: np.ndarray — binary LABEL used to identify positives when
+      downsampling (needed for regressors, whose Y_train_array is continuous).
 
     Returns:
     - None
     """
+    if train_neg_ratio is not None:
+        labels = Y_eval_array if Y_eval_array is not None else Y_train_array
+        rng = np.random.default_rng(int(config.get('train_neg_seed', 42)))
+        pos_idx = np.where(labels == 1)[0]
+        neg_idx = np.where(labels == 0)[0]
+        n_neg_target = int(float(train_neg_ratio) * len(pos_idx))
+        if len(neg_idx) > n_neg_target:
+            sampled_neg = rng.choice(neg_idx, size=n_neg_target, replace=False)
+            keep_idx = np.concatenate([pos_idx, sampled_neg])
+            rng.shuffle(keep_idx)
+            X_train_array = X_train_array[keep_idx]
+            Y_train_array = Y_train_array[keep_idx]
+            # Record exactly which rows trained the model that gets screened with.
+            np.save(os.path.join(model_subfolder, "final_fit_rows.npy"), keep_idx)
+            print(f"    final fit on {len(keep_idx)} rows "
+                  f"({len(pos_idx)} positive, {len(sampled_neg)} negative "
+                  f"at ratio {train_neg_ratio})")
+
     input_shape = X_train_array.shape[1]
-    
+
     model = get_model(model_name , best_params, input_shape)
     model = train_model(model, X_train_array, Y_train_array)
-    
+
     tf_models = config['tf_models']  
     tf_dnn = True if model_name in tf_models else False
     

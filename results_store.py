@@ -32,11 +32,11 @@ TEST_KEY = CV_KEY + ["TestFile"]
 
 # Leading, human-ordered columns; metrics follow, then anything else.
 CV_LEAD = CV_KEY + [
-    "VariantTag", "HPOMode", "UsedHyperParameters", "ModelPath",
+    "VariantTag", "HPOMode", "TrainNegRatio", "UsedHyperParameters", "ModelPath",
     "TrainPath", "RunId", "Date", "Time",
 ]
 TEST_LEAD = TEST_KEY + [
-    "VariantTag", "UsedHyperParameters", "ModelPath", "TestPath",
+    "VariantTag", "TrainNegRatio", "UsedHyperParameters", "ModelPath", "TestPath",
     "RunId", "Date", "Time",
 ]
 
