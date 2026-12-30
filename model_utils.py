@@ -510,7 +510,10 @@ def train_pipeline(config,
 
 #==============================================================================
 #==============================================================================
-VALID_DESCRIPTORS = ["ECFP4", "ECFP6", "FCFP4", "FCFP6", "TOPTOR", "MACCS", "RDK", "AVALON", "ATOMPAIR"]
+# Descriptor columns and the auto-pick now live in folds_utils, which is where fold building reads
+# them and which does not drag in TensorFlow or the gradient boosters. Re-exported here so the
+# existing callers in this module keep working.
+from folds_utils import VALID_DESCRIPTORS, _pick_cluster_feature
 
 
 def _tanimoto_distance_matrix_binary(X_bin):
@@ -583,21 +586,6 @@ def _build_positive_test_groups_cluster_exclusion(
 def _build_stratified_folds(y, n_splits, random_state=42):
     skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=random_state)
     return [(train_idx, test_idx) for train_idx, test_idx in skf.split(np.zeros((len(y), 1)), y)]
-
-
-def _pick_cluster_feature(train_path):
-    """Prefer ECFP4 if present in the parquet; otherwise fall back to any known descriptor."""
-    import pyarrow.parquet as pq
-    schema_names = pq.ParquetFile(train_path).schema_arrow.names
-    if "ECFP4" in schema_names:
-        return "ECFP4"
-    for c in VALID_DESCRIPTORS:
-        if c in schema_names:
-            return c
-    raise ValueError(
-        f"None of the known descriptor columns {VALID_DESCRIPTORS} found in {train_path}; "
-        "cannot perform cluster-based fold creation."
-    )
 
 
 def _build_cluster_folds(X_features, y, folds_dir):

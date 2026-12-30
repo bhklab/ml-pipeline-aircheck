@@ -27,6 +27,7 @@ aircheck_ml_pipeline/
 ├── variant_utils.py                      # Variant expansion, recipe identity, Models/ layout
 ├── results_store.py                      # cv_results.csv / test_results.csv (upsert by key)
 ├── folds_utils.py                        # Fold building + the folds_meta.json reuse contract
+├── cluster_folds_core.py                 # Cluster-held-out folds, built by aircheck-benchmark-core
 ├── steps_cluster.py                      # cluster-folds / cluster-test steps: cluster each split's actives once
 ├── Clustering/                           # Cluster-diversity metrics (ClustersAt{K} / ClusterFracAt{K})
 │   ├── clustering_refined.py             #   agglomerative + MCS-series clustering and the metrics
@@ -190,6 +191,28 @@ otherwise the first known descriptor — which means the choice depends on which
 file you listed first in `train_data`. The column used is recorded in
 `folds_meta.json`, and the UMAP plots embed in that same space. Stratified folds
 ignore it; they are built from the label alone.
+
+### Cluster-held-out folds come from aircheck-benchmark-core
+
+`cv_method: 'cluster'` builds its folds with `aircheck_benchmark_core.folds.cluster_positives_folds`,
+so this pipeline and the model benchmark share one implementation instead of two kept in step by
+hand. Install it from a local clone:
+
+```bash
+pip install -e ../aircheck-benchmark-core
+```
+
+The defaults in `cluster_folds_core.py` reproduce the folds the old in-house code produced -- verified
+by exact index comparison -- so existing run folders stay comparable. What the settings in
+`config_sample.yaml` now open up: butina and bitbirch clustering, `maxmin` test-positive picking, and
+`cluster_fold_max_active_share`, which stops one dominant cluster from being held out and leaving that
+fold with almost no actives to train on. Whatever was used is recorded in `folds_meta.json` under
+`fold_settings`, with the core version.
+
+It also fixes a real defect. The old distance matrix accumulated shared-bit counts in `uint8`, which
+wraps above 255. ECFP4 (~50 on-bits) never reaches it, but on dense fingerprints 4.8% of pairs were
+measured wrong -- 335 shared bits recorded as 79 -- distances were off by up to 0.377 on a 0-1 scale,
+and the clustering collapsed into one large blob instead of recovering the real families.
 
 Fold indices are **positional**, so `CVFolds/folds_meta.json` records the row
 count and a hash of the SMILES column, and `train` checks every train file

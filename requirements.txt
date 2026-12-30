@@ -15,3 +15,6 @@ dotenv
 tensorflow
 umap-learn
 optuna
+# Cluster-held-out CV folds (cv_method: 'cluster') come from this package.
+# Not on PyPI: install it from a local clone with  pip install -e ../aircheck-benchmark-core
+# aircheck-benchmark-core

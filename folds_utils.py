@@ -33,6 +33,27 @@ META_FILENAME = "folds_meta.json"
 KEPT_INDEX_FILENAME = "kept_index.npy"
 
 
+# Fingerprint/descriptor columns cluster folds can be grouped on, in the order the auto-pick
+# prefers them after ECFP4.
+VALID_DESCRIPTORS = ["ECFP4", "ECFP6", "FCFP4", "FCFP6", "TOPTOR", "MACCS", "RDK", "AVALON",
+                     "ATOMPAIR"]
+
+
+def _pick_cluster_feature(train_path):
+    """Prefer ECFP4 if present in the parquet; otherwise fall back to any known descriptor."""
+    import pyarrow.parquet as pq
+    schema_names = pq.ParquetFile(train_path).schema_arrow.names
+    if "ECFP4" in schema_names:
+        return "ECFP4"
+    for c in VALID_DESCRIPTORS:
+        if c in schema_names:
+            return c
+    raise ValueError(
+        f"None of the known descriptor columns {VALID_DESCRIPTORS} found in {train_path}; "
+        "cannot perform cluster-based fold creation."
+    )
+
+
 def folds_dir(run_folder):
     return os.path.join(run_folder, FOLDS_DIRNAME)
 
@@ -48,12 +69,6 @@ def build_folds(config, run_folder, force=False):
     is the point -- rebuilding would invalidate every model already trained
     under this run folder.
     """
-    from model_utils import (
-        _build_stratified_folds,
-        _build_cluster_folds,
-        _pick_cluster_feature,
-    )
-
     out_dir = folds_dir(run_folder)
     os.makedirs(out_dir, exist_ok=True)
 
@@ -82,7 +97,11 @@ def build_folds(config, run_folder, force=False):
         n_rows_source = len(df_label)
         y = df_label[label_col].astype(int).values
         kept_index = None
+        cluster_info = None
         cluster_feature = None  # stratified folds use the label only
+        # Imported here rather than at the top: model_utils pulls in TensorFlow and the gradient
+        # boosters, which cluster CV has no use for now that its folds come from core.
+        from model_utils import _build_stratified_folds
         cv_splits = _build_stratified_folds(y, n_splits=config['Nfold'])
 
     elif cv_method == 'cluster':
@@ -110,7 +129,9 @@ def build_folds(config, run_folder, force=False):
         else:
             X_features = np.vstack(df[cluster_feature].apply(np.array).values).astype(np.float32)
         y = df[label_col].astype(int).values
-        cv_splits = _build_cluster_folds(X_features, y, out_dir)
+        # Built by aircheck-benchmark-core; see cluster_folds_core for why and for the settings.
+        from cluster_folds_core import build_cluster_folds
+        cv_splits, cluster_info = build_cluster_folds(X_features, y, out_dir, config)
 
     else:
         raise ValueError(f"cv_method must be 'stratified' or 'cluster', got: {cv_method}")
@@ -145,6 +166,11 @@ def build_folds(config, run_folder, force=False):
         'has_kept_index': kept_index is not None,
         'molecule_hash': molecule_hash(train_path, smiles_col, nrows),
         'built_at': pd.Timestamp.now().isoformat(timespec='seconds'),
+        # Which implementation and settings produced these indices. Fold indices are the contract
+        # every trained model is scored against, so a run folder has to say what built them.
+        'fold_builder': ('aircheck_benchmark_core.folds.cluster_positives_folds'
+                         if cv_method == 'cluster' else 'sklearn.StratifiedKFold'),
+        'fold_settings': cluster_info,
     }
     with open(os.path.join(out_dir, META_FILENAME), 'w') as f:
         json.dump(meta, f, indent=2, sort_keys=True)
@@ -163,7 +189,6 @@ def resolve_cluster_column(config, train_path):
     in separate files.
     """
     import pyarrow.parquet as pq
-    from model_utils import VALID_DESCRIPTORS, _pick_cluster_feature
 
     requested = config.get('cv_cluster_column')
     if not requested:
