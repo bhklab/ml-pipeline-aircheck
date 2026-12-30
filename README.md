@@ -27,6 +27,10 @@ aircheck_ml_pipeline/
 ├── variant_utils.py                      # Variant expansion, recipe identity, Models/ layout
 ├── results_store.py                      # cv_results.csv / test_results.csv (upsert by key)
 ├── folds_utils.py                        # Fold building + the folds_meta.json reuse contract
+├── steps_cluster.py                      # cluster-folds / cluster-test steps: cluster each split's actives once
+├── Clustering/                           # Cluster-diversity metrics (ClustersAt{K} / ClusterFracAt{K})
+│   ├── clustering_refined.py             #   agglomerative + MCS-series clustering and the metrics
+│   └── cluster_cache.py                  #   writes and validates the per-split cluster JSONs
 │
 ├── data_utils.py                         # Data loading, fingerprint parsing, balanced-set creation, feature fusion
 ├── model_utils.py                        # get_model / train_model, CV folds, CV training, final fit, parallel dispatcher
@@ -64,6 +68,7 @@ aircheck_ml_pipeline/
 │   ├── fold_summary.csv                                     # Per-fold #train/#test/#pos/#neg
 │   ├── fold_{N}_train_idx.csv                               # Train indices for fold N
 │   ├── fold_{N}_test_idx.csv                                # Test indices for fold N
+│   ├── fold_{N}_clusters.json                               # (cluster_metrics='Y') Chemotype per active in fold N
 │   ├── positive_cluster_sizes.csv                           # (cv_method='cluster') Sizes of agglomerative clusters
 │   ├── positive_cluster_labels.csv                          # (cv_method='cluster') Cluster id per positive
 │   ├── positive_test_group_summary.csv                      # (cv_method='cluster') Per-fold cluster description
@@ -124,10 +129,12 @@ that one run folder, so training can be split across several invocations with
 different configs and still be ranked as a whole.
 
 ```bash
-python run_steps.py folds       --config config.yaml   # once per dataset
+python run_steps.py folds         --config config.yaml   # once per dataset
+python run_steps.py cluster-folds --config config.yaml   # only with cluster_metrics: 'Y'
 python run_steps.py train       --config config_rf_all_fingerprints.yaml
 python run_steps.py train       --config config_many_models_ecfp4.yaml
 python run_steps.py select-cv   --config config.yaml   # works with no test file
+python run_steps.py cluster-test --config config.yaml   # only with cluster_metrics: 'Y'
 python run_steps.py test        --config config.yaml
 python run_steps.py select-test --config config.yaml
 python run_steps.py status      --config config.yaml   # what the folder holds
@@ -136,9 +143,11 @@ python run_steps.py status      --config config.yaml   # what the folder holds
 | Step | Does | Writes |
 | --- | --- | --- |
 | `folds` | fold indices + UMAP plots, built once | `CVFolds/` |
+| `cluster-folds` | clusters each fold's actives once, for the CV cluster metrics | `CVFolds/fold_N_clusters.json` |
 | `train` | every (model, column, variant) in the config | `cv_results.csv`, `Models/`, `CVResults/` |
 | `plot-cv` | CV hit curves | `CVResults/*.png` |
 | `select-cv` | ranks on CV, copies the winners | `SelectedModels_CV/` |
+| `cluster-test` | clusters each test file's actives once, for the test cluster metrics | `TestClusters/` |
 | `test` | only (variant, test file) pairs not yet scored | `test_results.csv`, `Predictions/` |
 | `plot-test` | hit, p-value and enrichment curves | `Predictions/*.png` |
 | `select-test` | ranks on test metrics, per test file | `SelectedModels_Test/<test file>/` |

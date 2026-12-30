@@ -17,6 +17,8 @@ run, and results accumulate:
 
     {run_name}/
         CVFolds/            fold indices + folds_meta.json (built once)
+                            fold_N_clusters.json  (cluster-folds step)
+        TestClusters/       per-test-file cluster labels (cluster-test step)
         Configs/            a snapshot of the config for every invocation
         Models/<combo>/<variant>/   model.pkl, recipe.json, config.yaml
         CVResults/          per-fold prediction parquets and CV plots
@@ -115,6 +117,20 @@ def step_folds(args):
         print(f"Fold UMAP plots skipped ({type(exc).__name__}: {exc})")
 
 
+def step_cluster_folds(args):
+    """Cluster each CV fold's actives once, for the cluster metrics."""
+    from steps_cluster import run_cluster_folds
+    config, run_folder, _ = load_run(args.config, 'cluster-folds')
+    run_cluster_folds(config, run_folder, force=args.force)
+
+
+def step_cluster_test(args):
+    """Cluster each test file's actives once, for the cluster metrics."""
+    from steps_cluster import run_cluster_test
+    config, run_folder, _ = load_run(args.config, 'cluster-test')
+    run_cluster_test(config, run_folder, force=args.force)
+
+
 def step_train(args):
     """Train every (model, column, variant) the config asks for."""
     from steps_train import run_train
@@ -207,6 +223,19 @@ def step_status(args):
     else:
         print("  folds        : none — run the 'folds' step")
 
+    if str(config.get('cluster_metrics', 'N')).lower() == 'y':
+        from steps_cluster import TEST_CLUSTERS_DIRNAME, fold_clusters_path
+        n_folds = (meta or {}).get('n_folds_built') or 0
+        have = sum(os.path.exists(fold_clusters_path(run_folder, i))
+                   for i in range(1, n_folds + 1))
+        print(f"  fold clusters: {have}/{n_folds}"
+              + ("" if n_folds and have == n_folds else " — run the 'cluster-folds' step"))
+        want = [os.path.splitext(os.path.basename(p))[0] for p in config.get('test_data') or []]
+        tdir = os.path.join(run_folder, TEST_CLUSTERS_DIRNAME)
+        have_t = sum(os.path.exists(os.path.join(tdir, f"{stem}_clusters.json")) for stem in want)
+        print(f"  test clusters: {have_t}/{len(want)}"
+              + ("" if want and have_t == len(want) else " — run the 'cluster-test' step"))
+
     cv = read_cv_results(run_folder)
     print(f"  trained      : {len(cv)} variant(s)")
     if not cv.empty:
@@ -229,7 +258,9 @@ def step_status(args):
 
 STEPS = {
     'folds': step_folds,
+    'cluster-folds': step_cluster_folds,
     'train': step_train,
+    'cluster-test': step_cluster_test,
     'test': step_test,
     'select-cv': step_select_cv,
     'select-test': step_select_test,
@@ -250,8 +281,10 @@ def build_parser():
         epilog=(
             "steps:\n"
             "  folds        build CV folds once for this dataset (+ UMAP plots)\n"
+            "  cluster-folds  cluster each fold's actives once (cluster metrics)\n"
             "  train        train every model/column/variant in the config\n"
             "  select-cv    rank trained variants on CV, copy the winners\n"
+            "  cluster-test   cluster each test file's actives once (cluster metrics)\n"
             "  test         score variants not yet evaluated on the test data\n"
             "  select-test  rank on test metrics, copy the winners\n"
             "  plot-best    overlay the selected models' hit curves (test)\n"
@@ -267,7 +300,8 @@ def build_parser():
                         help="config file (default: config.yaml)")
     parser.add_argument('--force', action='store_true',
                         help="folds: rebuild them. train: retrain variants whose "
-                             "recipe is already trained.")
+                             "recipe is already trained. cluster-folds/cluster-test: "
+                             "re-cluster splits already clustered.")
     parser.add_argument('--retest', action='store_true',
                         help="test: re-evaluate pairs already in test_results.csv")
     parser.add_argument('--fresh-hpo', action='store_true', dest='fresh_hpo',

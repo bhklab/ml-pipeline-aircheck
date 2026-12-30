@@ -30,6 +30,15 @@ from sklearn.metrics import (
     mean_absolute_error,
     r2_score,
 )
+
+# Depths at which the "top-k" metric families are reported: HitsAt{k}, PrecisionAt{k},
+# EnrichmentAt{k} and norm_prec_{k}. One ladder for all four, so the columns at a given k always
+# describe the same slice of the ranking. Deliberately a module constant and NOT a config field:
+# these values end up in COLUMN NAMES, so making them configurable would produce results.csv files
+# from different runs that cannot be concatenated. The separate single-K family (AreaHitsAt{K},
+# NDCG_at_{K}, TiedAt{K}, HitsAt{K}_CI_*) does come from config['area_hits_K'].
+HIT_KS = (50, 100, 200, 500)
+
 #-------------------------------------
 def evaluate_model(model_path, X_test, y_test, area_hits_K=500,
                    regression_threshold='median', regression_target=None,
@@ -417,18 +426,20 @@ def calculate_metrics(X_test, y_test, y_pred, y_proba, area_hits_K=500, regressi
     y_pred_array = np.array(y_pred)
     y_proba_array = np.array(y_proba)
 
-    hits_5, prec_5 = hits_and_precision_at_k(y_test_array, y_pred_array, y_proba_array, 5)
-    hits_10, prec_10 = hits_and_precision_at_k(y_test_array, y_pred_array, y_proba_array, 10)
-    hits_50, prec_50 = hits_and_precision_at_k(y_test_array, y_pred_array, y_proba_array, 50)
-    hits_100, prec_100 = hits_and_precision_at_k(y_test_array, y_pred_array, y_proba_array, 100)
-    hits_200, prec_200 = hits_and_precision_at_k(y_test_array, y_pred_array, y_proba_array, 200)
-    hits_500, prec_500 = hits_and_precision_at_k(y_test_array, y_pred_array, y_proba_array, 500)
     total_hits = int(np.sum((y_test_array == 1) & (y_pred_array == 1)))
-    
-    norm_prec_50 = NormPrecision_at_k(y_test_array, y_pred_array, y_proba_array, 50)
-    norm_prec_100 = NormPrecision_at_k(y_test_array, y_pred_array, y_proba_array, 100)
-    norm_prec_200 = NormPrecision_at_k(y_test_array, y_pred_array, y_proba_array, 200)
-    norm_prec_500 = NormPrecision_at_k(y_test_array, y_pred_array, y_proba_array, 500)
+
+    # One ladder for every "top-k" family, so HitsAt100, PrecisionAt100, EnrichmentAt100 and
+    # norm_prec_100 always describe the same slice of the ranking. See HIT_KS at the top of this
+    # module to change the depths.
+    ladder = {}
+    for k in HIT_KS:
+        hits_k, prec_k = hits_and_precision_at_k(y_test_array, y_pred_array, y_proba_array, k)
+        ladder[f"HitsAt{k}"] = hits_k
+        ladder[f"PrecisionAt{k}"] = prec_k
+        # Enrichment factor: the only top-k family comparable ACROSS splits with different active
+        # rates, which cluster-held-out folds always have. 1.0 = random.
+        ladder[f"EnrichmentAt{k}"] = enrichment_at_k(y_test_array, y_proba_array, k)
+        ladder[f"norm_prec_{k}"] = NormPrecision_at_k(y_test_array, y_pred_array, y_proba_array, k)
 
     # Area / weighted metrics over the top-K of the probability ranking.
     K = int(area_hits_K)
@@ -439,13 +450,6 @@ def calculate_metrics(X_test, y_test, y_pred, y_proba, area_hits_K=500, regressi
     # Whole-ranking BEDROC: no longer restricted to the top K, so no "_at{K}" in the column name.
     bedroc_a20 = bedroc(y_test_array, y_proba_array, alpha=20.0)
     tied_at_K = n_tied_at_k(y_proba_array, K)
-
-    # Enrichment factor: the only top-K family comparable ACROSS splits with different active
-    # rates, which cluster-held-out folds always have. 1.0 = random.
-    ef_50 = enrichment_at_k(y_test_array, y_proba_array, 50)
-    ef_100 = enrichment_at_k(y_test_array, y_proba_array, 100)
-    ef_200 = enrichment_at_k(y_test_array, y_proba_array, 200)
-    ef_500 = enrichment_at_k(y_test_array, y_proba_array, 500)
     ef_K = enrichment_at_k(y_test_array, y_proba_array, K)
 
     # Sampling interval on hits at the configured K, so a ranking built on HitsAt{K} can be
@@ -466,21 +470,9 @@ def calculate_metrics(X_test, y_test, y_pred, y_proba, area_hits_K=500, regressi
         "balanced_accuracy": balanced_accuracy_score(y_test_array, y_pred_array),
         "PlatePPV": p_ppv,
         "DivPlatePPV": dp_ppv,
-        "HitsAt5": hits_5,
-        "HitsAt10": hits_10,
-        "HitsAt50": hits_50,
-        "PrecisionAt50": prec_50,
-        "HitsAt100": hits_100,
-        "PrecisionAt100": prec_100,
-        "HitsAt200": hits_200,
-        "PrecisionAt200": prec_200,
-        "HitsAt500": hits_500,
-        "PrecisionAt500": prec_500,
         "TotalHits": total_hits,
-        "norm_prec_50": norm_prec_50,
-        "norm_prec_100": norm_prec_100,
-        "norm_prec_200": norm_prec_200,
-        "norm_prec_500": norm_prec_500,
+        # HitsAt{k} / PrecisionAt{k} / EnrichmentAt{k} / norm_prec_{k} for every k in HIT_KS.
+        **ladder,
         # Area / weighted metrics — column names embed K so cross-K runs are distinguishable.
         f"AreaHitsAt{K}": area_hits_K_val,
         f"AreaHitsAt{K}_norm": area_hits_K_norm_val,
@@ -492,12 +484,6 @@ def calculate_metrics(X_test, y_test, y_pred, y_proba, area_hits_K=500, regressi
         # Diagnostic: molecules sharing the score on the top-K boundary. Large = the top-K
         # columns above are mostly tie-breaking policy, so lean on BEDROC/AUC-ROC instead.
         f"TiedAt{K}": tied_at_K,
-        # Enrichment factor = (hits@k / k) / active rate. 1.0 = random. Compare folds on THESE,
-        # not on HitsAt* / PrecisionAt*, which are not comparable across differing active rates.
-        "EnrichmentAt50": ef_50,
-        "EnrichmentAt100": ef_100,
-        "EnrichmentAt200": ef_200,
-        "EnrichmentAt500": ef_500,
         # 95% Clopper-Pearson interval on HitsAt{K}, as counts. If two models' intervals overlap
         # the ranking between them is not meaningful -- see hits_ci. Conservative (slightly wide).
         f"HitsAt{K}_CI_low": ci_low,
@@ -750,6 +736,25 @@ def test_pipeline(config,
             else:
                 row["confromal_coverage_score"] = None
                 row["confromal_confidence_score"] = None
+
+            # Cluster-diversity metrics for the test file: how many distinct chemotypes the top
+            # hits span. The labels are READ from TestClusters/{stem}_clusters.json, written once
+            # by the cluster-test step, because the test file is clustered once no matter how many
+            # variants are scored against it -- and with seriesfinder that clustering is slow. With
+            # seriesfinder a molecule can belong to several series, so ClustersAt{k} becomes the
+            # minimum set cover: the fewest series accounting for every hit. A missing or stale
+            # file gives nan columns and a message, never a failed run.
+            if str(config.get('cluster_metrics', 'N')).lower() == 'y':
+                from Clustering.cluster_cache import cluster_metrics_from_cache
+                from steps_cluster import test_clusters_path
+                test_metrics.update(cluster_metrics_from_cache(
+                    test_clusters_path(RunFolderName, test_path),
+                    df_meta[smiles_column_name].to_numpy(),
+                    Y_test_array, y_prob,
+                    label=f"test {os.path.basename(test_path)}",
+                ))
+                test_metrics["ClusterAlgorithm"] = config.get('cluster_algorithm_test',
+                                                              'agglomerative')
 
             row_result = row.copy()
             for key, value in test_metrics.items():

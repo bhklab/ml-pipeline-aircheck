@@ -19,3 +19,10 @@ config - Copy.yaml
 TempCode/
 config.yaml
 CLAUDE.md
+
+# Unreleased third-party package, used only by cluster_algorithm_cv/_test: 'seriesfinder'.
+# Not on PyPI and its repository is private, so it is deliberately NOT committed here.
+# Clustering/clustering_refined.py imports the installed package first and falls back to this
+# folder, so once the package is published you can pip install it and delete the folder.
+/seriesfinder/
+library.pkl

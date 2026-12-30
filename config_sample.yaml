@@ -285,6 +285,55 @@ test_radar_threshold: 0.2 # Probability cutoff used to recompute Test radar metr
 # Do NOT put _std, _CI_low, _CI_high, ActiveRate or TiedAt columns in the sort lists below: they
 # are diagnostics to read, and sorting on them descending would select the WORST models.
 area_hits_K: 500
+
+#==========================================================================
+# Cluster-diversity metrics (Clustering/clustering_refined.py)
+#--------------------------------------------------------------------------
+# TWO EXTRA STEPS when these are on. The clustering depends only on the molecules, not on the
+# model, so it is done once per split and cached; training and testing then just read it:
+#     python run_steps.py cluster-folds --config <this file>   (after `folds`, before `train`)
+#     python run_steps.py cluster-test  --config <this file>   (before `test`)
+# Written to CVFolds/fold_N_clusters.json and TestClusters/{testfile}_clusters.json. Skip them and
+# the cluster columns come out nan with a message naming the step to run; nothing else is affected.
+# Re-run them after changing any cluster_* setting below (they detect it, and re-cluster).
+# Ten hits from ten scaffolds are worth far more than fifty from one: the first is ten lead
+# series, the second is one. HitsAt{k} cannot tell them apart. These columns can:
+#   ClustersAt{k}      distinct clusters among the hits in the top k (minimum set cover under
+#                      seriesfinder, where a molecule can belong to several series)
+#   ClusterFracAt{k}   ClustersAt{k} / clusters that split's actives form
+#   ClusterAlgorithm   which clustering produced them — a ClustersAt value means a different
+#                      thing under a different clustering, so never read one without the other
+# They appear as CV_* (per fold, averaged, with CV_*_std) and Test_*, at the same k as HitsAt*.
+# All of them are nan rather than missing when the clustering cannot run, so the column set in
+# results.csv does not change. A clustering failure never stops a training run.
+cluster_metrics: 'Y'                  # 'Y' to compute them; 'N' skips all clustering work
+cluster_algorithm_cv: 'agglomerative' # CV folds: clustered once by the cluster-folds step
+cluster_algorithm_test: 'agglomerative' # 'seriesfinder' for MCS series — see the note below
+cluster_fingerprint: 'ECFP4'          # ECFP4, ECFP6, rdkit, ATOMPAIR or TOPTOR
+# Jaccard/Tanimoto DISTANCE at which clusters stop merging — NOT a similarity, and not a cluster
+# count. Lower = tighter = more clusters. 0.68 reproduced planted scaffold families well in
+# testing (5 clusters for 4 real analogue series); 0.35 was far too tight, splitting analogues
+# into one cluster each. Only used by 'agglomerative'.
+cluster_distance_threshold: 0.68
+cluster_linkage: 'average'            # complete, average or single ('ward' needs Euclidean)
+# Agglomerative builds an actives x actives distance matrix, so memory grows with the square of
+# the active count: 5,000 actives is ~100 MB, 50,000 would be ~10 GB. Past this the columns are
+# nan with a printed reason rather than the run exhausting memory.
+cluster_max_actives: 5000
+# cluster_algorithm_test: 'seriesfinder' groups the test actives into MCS-based chemical series
+# instead, where a molecule may belong to several series and ClustersAt{k} becomes the minimum set
+# cover. It needs the `seriesfinder` package, which is not on PyPI and whose repository is private,
+# so it is NOT a dependency of this pipeline. clustering_refined.py imports the installed package
+# if there is one and otherwise falls back to the seriesfinder/ folder here (git-ignored, so no
+# unreleased code enters this repository). With neither present the test cluster columns come out
+# nan with a printed reason and the run continues.
+# KNOWN ISSUE: the seriesfinder path currently fails inside RDKit's SubstructLibrary
+# ("startIdx out of bounds") and yields nan. 'agglomerative' is the working default.
+# The options below apply to 'seriesfinder' only.
+seriesfinder_reference_library: null  # required the first time, to build the search library
+seriesfinder_library_file: 'library.pkl'  # cached prepared library; reused when it exists
+seriesfinder_min_series_size: 3       # smallest number of compounds that counts as a series
+#==========================================================================
 # 'K' below is a placeholder auto-replaced with the value of area_hits_K (e.g. K=500 -> Test_AreaHitsAt500).
 evaluation_column: [Test_AreaHitsAtK, Test_AreaHitsAtK_norm, Test_LogWeightedHitsAtK, Test_NDCG_at_K, Test_BEDROC_alpha20, Test_HitsAt200, Test_HitsAt500, Test_HitsAt100, Test_HitsAt50, Test_PrecisionAt200, Test_PrecisionAt500, Test_TotalHits, Test_F1Score, Test_Precision, Test_Recall, Test_Accuracy, Test_PlatePPV]
 crossvalidation_column: [CV_AreaHitsAtK, CV_AreaHitsAtK_norm, CV_LogWeightedHitsAtK, CV_NDCG_at_K, CV_BEDROC_alpha20, CV_HitsAt200, CV_HitsAt500, CV_HitsAt100, CV_HitsAt50, CV_PrecisionAt200, CV_PrecisionAt500, CV_TotalHits, CV_F1Score, CV_Precision, CV_Recall, CV_Accuracy, CV_PlatePPV]

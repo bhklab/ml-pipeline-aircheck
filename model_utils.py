@@ -1044,6 +1044,36 @@ def cross_validate_and_save_models(config, X_train_array, Y_train_array, model_n
                 binary_threshold=config.get('binary_threshold', 0.5),
                 regression_target=regression_target,
             )
+
+            # Cluster-diversity metrics for this fold: how many distinct chemotypes the fold's
+            # hits span, not just how many hits.
+            #
+            # The labels are READ from CVFolds/fold_N_clusters.json, written once by the
+            # cluster-folds step. Clustering here instead would repeat the same work for every
+            # model, column and variant scored on this fold. A missing or stale file gives nan
+            # columns and a message, never a failed run.
+            #
+            # The fold's actives are clustered from scratch by that step; the fold-making
+            # clustering's labels are deliberately NOT reused, because those hold out whole
+            # clusters and would cap the answer at the 1-2 clusters each fold is built from.
+            #
+            # Folded into `metrics` before the append so the CV_ prefix, the mean and the
+            # CV_*_std spread all come for free from the averaging below.
+            if str(config.get('cluster_metrics', 'N')).lower() == 'y':
+                from Clustering.cluster_cache import cluster_metrics_from_cache
+                from steps_cluster import fold_clusters_path
+                smiles_col_cv = config.get('smiles_column', 'SMILES')
+                if df_meta_train is not None and smiles_col_cv in df_meta_train.columns:
+                    metrics.update(cluster_metrics_from_cache(
+                        fold_clusters_path(RunFolderName, fold_idx + 1),
+                        df_meta_train.iloc[test_idx][smiles_col_cv].to_numpy(),
+                        CrossVal_eval_test, yprob_i,
+                        label=f"CV fold {fold_idx + 1}",
+                    ))
+                else:
+                    print(f"  [cluster metrics CV fold {fold_idx + 1}] skipped: no "
+                          f"{smiles_col_cv!r} column available")
+
             fold_metrics.append(metrics)
 
             # Per-fold prediction parquets (sorted + unsorted) under CVResults/.
@@ -1120,12 +1150,15 @@ def cross_validate_and_save_models(config, X_train_array, Y_train_array, model_n
     # top-K metrics on a fold holding fewer than K rows. nan is not None, so filtering only None
     # left a single small fold able to turn a whole CV column into nan.
     # If every fold was undefined, the average is None.
+    # Numeric only: a non-numeric value (e.g. a string column like ClusterAlgorithm) cannot be
+    # averaged, and letting one through would crash np.mean rather than simply being skipped.
+    # Anything non-numeric therefore averages to None; set such columns outside this loop.
     def _usable(v):
-        if v is None:
+        if v is None or isinstance(v, bool):
             return False
         if isinstance(v, (int, float, np.floating, np.integer)):
             return bool(np.isfinite(v))
-        return True
+        return False
 
     # Alongside each mean we keep the fold-to-fold spread and the number of folds it came from.
     # The caller prefixes both with CV_, so a metric M yields CV_M, CV_M_std and CV_M_n_folds.
@@ -1149,6 +1182,12 @@ def cross_validate_and_save_models(config, X_train_array, Y_train_array, model_n
         # Those are the means worth distrusting; for everything else the column would be noise.
         if len(vals) != n_folds:
             avg_metrics[f"{metric}_n_folds"] = len(vals)
+
+    # Set outside the averaging loop: a string cannot be averaged, so _usable rejects it. Recorded
+    # once per combo as CV_ClusterAlgorithm, since a ClustersAt{k} value means a different thing
+    # under a different clustering and should never be read without it.
+    if str(config.get('cluster_metrics', 'N')).lower() == 'y':
+        avg_metrics["ClusterAlgorithm"] = config.get('cluster_algorithm_cv', 'agglomerative')
     return avg_metrics
 #==============================================================================
 #==============================================================================
