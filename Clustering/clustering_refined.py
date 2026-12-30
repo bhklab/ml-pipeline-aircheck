@@ -300,17 +300,30 @@ def _write_smi(smiles, ids, path):
     return path
 
 
+def min_background_size(score_th=DEFAULT_SERIES_SCORE_TH):
+    """Smallest background library in which `score_th` is reachable at all.
+
+    A candidate series scores (library matches + 1) / (library size + 2), so even an MCS that
+    matches nothing cannot score below 1 / (size + 2). Below this size every cluster scores above
+    the threshold, no series is ever called, and every molecule comes back as its own chemotype.
+    """
+    return int(np.ceil(1.0 / float(score_th))) - 1
+
+
 def cluster_seriesfinder(smiles, ids=None, reference_library=None, library_file="library.pkl",
                          fingerprints=("ECFP4",), min_series_size=3,
-                         score_th=DEFAULT_SERIES_SCORE_TH, series_file=None, work_dir=None):
+                         score_th=DEFAULT_SERIES_SCORE_TH, series_file=None, work_dir=None,
+                         background=None):
     """MCS-based series search; a molecule may belong to several series.
 
     Returns {id: [series, ...]}. Molecules matching no series get their own label each, so an
     unmatched hit counts as its own chemotype rather than being dropped.
 
-    `reference_library` is the background set the MCS specificity score is measured against; it
-    must be a file (.smi/.sdf/.csv/.tsv/.parquet). Without one the molecules being clustered are
-    used as their own background, which is weaker but self-contained.
+    The background set the MCS specificity score is measured against comes from `background` (a
+    SMILES sequence, normally the whole split rather than just its actives) or from
+    `reference_library` (a .smi/.sdf/.csv/.tsv/.parquet file). It must be large: see
+    min_background_size. Clustering the actives against themselves is accepted only because it is
+    occasionally useful for debugging -- it finds no series at all.
     """
     FindSeries, prepare_library, load_library = _import_seriesfinder()
 
@@ -321,11 +334,39 @@ def cluster_seriesfinder(smiles, ids=None, reference_library=None, library_file=
     os.makedirs(work_dir, exist_ok=True)
     smi_path = _write_smi(smiles, ids, os.path.join(work_dir, "molecules.smi"))
 
+    # An EMPTY library is the one failure mode RDKit turns into a crash rather than an error:
+    # SubstructLibrary.CountMatches asserts startIdx < mols.size(), which fails at size 0 with
+    # "Pre-condition Violation / startIdx out of bounds". A background file whose molecules all
+    # failed to parse produces exactly that, and because a prepared library is cached to disk and
+    # reused whenever the file exists, one empty library keeps crashing every later run. So the
+    # size is checked both after building and after loading, and an empty cached file is rebuilt.
+    library = None
     if library_file and os.path.isfile(library_file):
         library = load_library(library_file)
-    else:
-        src = reference_library or smi_path
+        if len(library) == 0:
+            print(f"  [seriesfinder] cached library {library_file} is empty; rebuilding it")
+            library = None
+
+    if library is None:
+        if background is not None:
+            src = _write_smi(background, range(len(background)),
+                             os.path.join(work_dir, "background.smi"))
+        else:
+            src = reference_library or smi_path
         library = prepare_library(src, library_file or os.path.join(work_dir, "library.pkl"))
+        if len(library) == 0:
+            raise ValueError(
+                f"The background library built from {src} holds no molecules: every entry failed "
+                f"to parse. Passing it to RDKit would abort with 'startIdx out of bounds'. Check "
+                f"that the file is readable and that its SMILES are valid.")
+
+    needed = min_background_size(score_th)
+    if len(library) < needed:
+        print(f"  [seriesfinder] the background library has {len(library)} molecules, but a score "
+              f"threshold of {score_th:g} is unreachable below {needed}: the best possible score "
+              f"is 1/(size+2) = {1.0 / (len(library) + 2):.4g}. No series will be found and every "
+              f"molecule will count as its own chemotype. Give a larger background "
+              f"(seriesfinder_reference_library), or raise seriesfinder_score_th.")
 
     finder = FindSeries(smi_path, fp_types=list(fingerprints))
     for fp in fingerprints:

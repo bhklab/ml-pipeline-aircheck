@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from Clustering.cluster_cache import build_clusters, is_current
+from Clustering.clustering_refined import DEFAULT_SERIES_SCORE_TH
 from folds_utils import KEPT_INDEX_FILENAME, SPLITS_FILENAME, folds_dir, read_folds_meta
 
 TEST_CLUSTERS_DIRNAME = "TestClusters"
@@ -47,15 +48,22 @@ def _cluster_settings(config, which):
         distance_threshold=float(config.get('cluster_distance_threshold', 0.68)),
         linkage=str(config.get('cluster_linkage', 'average')),
         min_series_size=int(config.get('seriesfinder_min_series_size', 3)),
+        score_th=float(config.get('seriesfinder_score_th', DEFAULT_SERIES_SCORE_TH)),
     )
 
 
-def _build_kwargs(config, settings):
+def _build_kwargs(config, settings, out_path):
+    # The prepared background library is cached to disk and reused whenever the file exists, so a
+    # single shared path would hand test file A's library to test file B. Each split therefore
+    # gets its own, beside its cluster JSON -- unless seriesfinder_library_file names one, which
+    # means the user prepared a background library deliberately and wants it used everywhere.
+    library_file = config.get('seriesfinder_library_file')
+    if not library_file:
+        library_file = os.path.splitext(out_path)[0] + "_library.pkl"
     return dict(
         settings,
-        score_th=float(config.get('seriesfinder_score_th', 2e-3)),
         reference_library=config.get('seriesfinder_reference_library'),
-        library_file=config.get('seriesfinder_library_file', 'library.pkl'),
+        library_file=library_file,
         max_actives=int(config.get('cluster_max_actives', 5000)),
     )
 
@@ -112,7 +120,6 @@ def run_cluster_folds(config, run_folder, force=False):
             f"the wrong molecules. Check nrows_train and train_data, or rebuild the folds.")
 
     settings = _cluster_settings(config, 'cv')
-    kwargs = _build_kwargs(config, settings)
     smiles_all = df[smiles_col].astype(str).to_numpy(dtype=object)
     y_all = df[label_col].fillna(0).astype(int).to_numpy()
 
@@ -126,7 +133,8 @@ def run_cluster_folds(config, run_folder, force=False):
             print(f"  [fold {fold_idx}] already clustered; keeping it (--force to redo)")
             written.append(path)
             continue
-        build_clusters(smiles_fold, y_all[test_idx], path, label=f"fold {fold_idx}", **kwargs)
+        build_clusters(smiles_fold, y_all[test_idx], path, label=f"fold {fold_idx}",
+                       **_build_kwargs(config, settings, path))
         written.append(path)
     print(f"Fold clusters in {out_dir}")
     return written
@@ -152,7 +160,6 @@ def run_cluster_test(config, run_folder, force=False):
         nrows_test = None
 
     settings = _cluster_settings(config, 'test')
-    kwargs = _build_kwargs(config, settings)
 
     print(f"Clustering the actives of {len(test_paths)} test file(s) "
           f"({settings['algorithm']}, {settings['fingerprint']})")
@@ -169,7 +176,7 @@ def run_cluster_test(config, run_folder, force=False):
             written.append(path)
             continue
         build_clusters(smiles, df[label_col].fillna(0).astype(int).to_numpy(), path,
-                       label=name, **kwargs)
+                       label=name, **_build_kwargs(config, settings, path))
         written.append(path)
     print(f"Test clusters in {os.path.join(run_folder, TEST_CLUSTERS_DIRNAME)}")
     return written

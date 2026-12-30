@@ -55,10 +55,11 @@ def smiles_hash(smiles):
     return f"{digest.hexdigest()}:{len(values)}"
 
 
-def _settings(algorithm, fingerprint, distance_threshold, linkage, min_series_size):
+def _settings(algorithm, fingerprint, distance_threshold, linkage, min_series_size, score_th):
+    """The settings a cached file is keyed on: change any of them and it is rebuilt."""
     return {"algorithm": algorithm, "fingerprint": fingerprint,
             "distance_threshold": float(distance_threshold), "linkage": linkage,
-            "min_series_size": int(min_series_size)}
+            "min_series_size": int(min_series_size), "score_th": float(score_th)}
 
 
 def build_clusters(smiles, y_true, out_path, algorithm="agglomerative", fingerprint="ECFP4",
@@ -74,6 +75,10 @@ def build_clusters(smiles, y_true, out_path, algorithm="agglomerative", fingerpr
     y_true = np.asarray(y_true).astype(int)
     if len(smiles) != len(y_true):
         raise ValueError(f"{len(smiles)} SMILES but {len(y_true)} labels")
+
+    # Made before clustering, not just before the write: the seriesfinder path caches its prepared
+    # background library beside this file.
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
 
     active_idx = np.flatnonzero(y_true == 1)
     if max_actives is not None and len(active_idx) > max_actives:
@@ -91,9 +96,20 @@ def build_clusters(smiles, y_true, out_path, algorithm="agglomerative", fingerpr
         for pos, lab in zip(active_idx, labels):
             clusters[str(int(pos))] = {"c": int(lab), "s": str(smiles[pos])}
     elif algorithm == "seriesfinder":
+        # The background the MCS specificity score is measured against is the split's INACTIVES:
+        # the question the score asks is how rare a scaffold is in the collection that was
+        # screened, and the actives have to be left out of it. A series' MCS matches its own
+        # members, so including them puts a floor of (series size + 1) / (library size + 2) under
+        # the score -- with 8-member series in a 1,272-molecule library that floor is 0.0071, well
+        # above the 2e-3 threshold, and not one series is ever called. Measured, not assumed:
+        # excluding the actives from the same data found 2 series, including them found 0.
+        # The actives alone are far too few to be their own background either; see
+        # min_background_size.
+        background = None if reference_library else list(smiles[y_true != 1])
         mapping = cluster_seriesfinder(
             list(smiles[active_idx]), ids=list(int(i) for i in active_idx),
             reference_library=reference_library, library_file=library_file,
+            background=background,
             fingerprints=(fingerprint,), min_series_size=min_series_size, score_th=score_th)
         for pos in active_idx:
             series = mapping.get(str(int(pos)), [f"Unique_missing_{int(pos)}"])
@@ -104,7 +120,8 @@ def build_clusters(smiles, y_true, out_path, algorithm="agglomerative", fingerpr
     distinct = ({v["c"] for v in clusters.values()} if algorithm == "agglomerative"
                 else {s for v in clusters.values() for s in v["c"]})
     payload = {
-        **_settings(algorithm, fingerprint, distance_threshold, linkage, min_series_size),
+        **_settings(algorithm, fingerprint, distance_threshold, linkage, min_series_size,
+                    score_th),
         "n_rows": int(len(smiles)),
         "n_actives": int(len(active_idx)),
         "n_clusters": len(distinct),
@@ -121,7 +138,7 @@ def build_clusters(smiles, y_true, out_path, algorithm="agglomerative", fingerpr
 
 def is_current(out_path, smiles, algorithm="agglomerative", fingerprint="ECFP4",
                distance_threshold=DEFAULT_DISTANCE_THRESHOLD, linkage=DEFAULT_LINKAGE,
-               min_series_size=3):
+               min_series_size=3, score_th=DEFAULT_SERIES_SCORE_TH):
     """True when `out_path` was built from these molecules with these settings."""
     if not os.path.exists(out_path):
         return False
@@ -130,7 +147,8 @@ def is_current(out_path, smiles, algorithm="agglomerative", fingerprint="ECFP4",
             payload = json.load(fh)
     except (OSError, ValueError):
         return False
-    want = _settings(algorithm, fingerprint, distance_threshold, linkage, min_series_size)
+    want = _settings(algorithm, fingerprint, distance_threshold, linkage, min_series_size,
+                     score_th)
     if any(payload.get(k) != v for k, v in want.items()):
         return False
     return payload.get("source") == smiles_hash(smiles)

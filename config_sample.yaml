@@ -308,7 +308,7 @@ area_hits_K: 500
 # results.csv does not change. A clustering failure never stops a training run.
 cluster_metrics: 'Y'                  # 'Y' to compute them; 'N' skips all clustering work
 cluster_algorithm_cv: 'agglomerative' # CV folds: clustered once by the cluster-folds step
-cluster_algorithm_test: 'agglomerative' # 'seriesfinder' for MCS series — see the note below
+cluster_algorithm_test: 'agglomerative' # or 'seriesfinder' for MCS series — see the note below
 cluster_fingerprint: 'ECFP4'          # ECFP4, ECFP6, rdkit, ATOMPAIR or TOPTOR
 # Jaccard/Tanimoto DISTANCE at which clusters stop merging — NOT a similarity, and not a cluster
 # count. Lower = tighter = more clusters. 0.68 reproduced planted scaffold families well in
@@ -322,16 +322,32 @@ cluster_linkage: 'average'            # complete, average or single ('ward' need
 cluster_max_actives: 5000
 # cluster_algorithm_test: 'seriesfinder' groups the test actives into MCS-based chemical series
 # instead, where a molecule may belong to several series and ClustersAt{k} becomes the minimum set
-# cover. It needs the `seriesfinder` package, which is not on PyPI and whose repository is private,
-# so it is NOT a dependency of this pipeline. clustering_refined.py imports the installed package
-# if there is one and otherwise falls back to the seriesfinder/ folder here (git-ignored, so no
-# unreleased code enters this repository). With neither present the test cluster columns come out
-# nan with a printed reason and the run continues.
-# KNOWN ISSUE: the seriesfinder path currently fails inside RDKit's SubstructLibrary
-# ("startIdx out of bounds") and yields nan. 'agglomerative' is the working default.
+# cover -- the fewest series accounting for every hit, so two hits sharing one scaffold do not
+# count as two chemotypes. It needs the `seriesfinder` package, which is not on PyPI and whose
+# repository is private, so it is NOT a dependency of this pipeline. clustering_refined.py imports
+# the installed package if there is one and otherwise falls back to the seriesfinder/ folder here
+# (git-ignored, so no unreleased code enters this repository). With neither present the test
+# cluster columns come out nan with a printed reason and the run continues.
+#
+# HOW THE SCORE WORKS, because it decides whether any series is found at all. A candidate series
+# is accepted when its MCS is RARE in a background collection: score = (background matches + 1) /
+# (background size + 2), and the series is kept when score < seriesfinder_score_th. Two
+# consequences:
+#   * The background must be large. Even an MCS matching nothing scores 1/(size+2), so with
+#     score_th 2e-3 a background under ~499 molecules can never produce a single series and every
+#     hit comes back as its own chemotype. A warning is printed when that is the case.
+#   * The ACTIVES must be left out of the background. A series' MCS matches its own members, so
+#     including them puts a floor of (series size + 1)/(size + 2) under the score. Measured on
+#     1,240 molecules: excluding the actives found 2 series, including them found 0.
+# By default the background is the split's own INACTIVES, which needs no extra file and is the
+# right question to ask -- how rare is this scaffold in the collection that was screened.
+# seriesfinder_reference_library overrides that with a file (.smi/.sdf/.csv/.tsv/.parquet).
 # The options below apply to 'seriesfinder' only.
-seriesfinder_reference_library: null  # required the first time, to build the search library
-seriesfinder_library_file: 'library.pkl'  # cached prepared library; reused when it exists
+seriesfinder_reference_library: null  # background file; null = use the split's inactives
+seriesfinder_library_file: null       # null = one prepared library per split, cached beside its
+                                      # cluster JSON. Set a path only to share ONE prepared
+                                      # background library across every split.
+seriesfinder_score_th: 0.002          # how rare the MCS must be in the background (see above)
 seriesfinder_min_series_size: 3       # smallest number of compounds that counts as a series
 #==========================================================================
 # 'K' below is a placeholder auto-replaced with the value of area_hits_K (e.g. K=500 -> Test_AreaHitsAt500).
