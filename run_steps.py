@@ -3,13 +3,21 @@
 Each step is invoked on its own, so a large experiment can be built up over
 several runs instead of one long pass:
 
-    python run_steps.py folds       --config config.yaml
-    python run_steps.py train       --config config_rf_all_fingerprints.yaml
-    python run_steps.py train       --config config_many_models_ecfp4.yaml
-    python run_steps.py select-cv   --config config.yaml
-    python run_steps.py test        --config config.yaml
-    python run_steps.py select-test --config config.yaml
-    python run_steps.py fusion      --config config.yaml
+    python run_steps.py folds         --config config.yaml
+    python run_steps.py cluster-folds --config config.yaml   # cluster_metrics: 'Y' only
+    python run_steps.py train         --config config_rf_all_fingerprints.yaml
+    python run_steps.py train         --config config_many_models_ecfp4.yaml
+    python run_steps.py select-cv     --config config.yaml
+    python run_steps.py cluster-test  --config config.yaml   # cluster_metrics: 'Y' only
+    python run_steps.py test          --config config.yaml
+    python run_steps.py select-test   --config config.yaml
+    python run_steps.py fusion        --config config.yaml
+
+The two cluster-* steps build the cluster JSONs the ClustersAt{K} /
+ClusterFracAt{K} columns are read from. They are separate steps because the
+clustering depends only on the molecules, not on the model: done once here, it
+is reused by every model trained or tested on the same split. Skip them and
+those columns come out nan with a message naming the step to run.
 
 `run_name` identifies the EXPERIMENT, not a single run. Every step above writes
 into that one run folder, folds are built once and reused by every later train
