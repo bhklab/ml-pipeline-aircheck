@@ -166,6 +166,43 @@ def NormPrecision_at_k(y_true, y_pred, y_scores, k, random_seed=42, return_per_g
 
 
 #-------------------------------------
+def _rank_order(y_true, y_score):
+    """Indices sorting molecules best-score-first, breaking ties PESSIMISTICALLY.
+
+    Shared by every top-K metric in this module so the ranking can only be defined in one place.
+
+    Within a group of molecules sharing a score the ranking is arbitrary -- the model has not
+    separated them -- so the actives go LAST. Every top-K metric then reads as a lower bound: a
+    model that scores everything the same gets 0, instead of a flattering score it never earned.
+
+    This replaces `np.argsort(y_score)[::-1]`, which sorted ascending and flipped, thereby
+    REVERSING each tie group and ranking the last rows of the file first. Screening files
+    normally have the actives appended at the end, so that quietly credited uninformative models
+    with those actives (4 molecules tied at 0.9 with labels [0,0,1,1] scored hits@2 = 2 of 2).
+
+    np.lexsort takes its primary key LAST: -y_score ascending (= score descending), then y_true
+    ascending (0 before 1) within each tie.
+    """
+    y_true = np.asarray(y_true).astype(int)
+    y_score = np.asarray(y_score, dtype=float)
+    return np.lexsort((y_true, -y_score))
+
+
+def n_tied_at_k(y_score, K):
+    """How many molecules share the score sitting on the top-K boundary.
+
+    1 means K fell on a clean break and the tie policy changed nothing. A large value means the
+    top-K metrics there are mostly tie-breaking policy rather than model signal -- read them with
+    that in mind, and prefer the metrics computed over the whole ranking (AUC-ROC, BEDROC).
+    """
+    y_score = np.asarray(y_score, dtype=float)
+    K = int(min(int(K), len(y_score)))
+    if K <= 0:
+        return 0
+    boundary = np.sort(y_score)[::-1][K - 1]
+    return int(np.sum(y_score == boundary))
+
+
 def hits_and_precision_at_k(y_true, y_pred, y_scores, k):
     """hits@k = actives among the k highest-scored molecules; precision@k = hits / k.
 
@@ -175,15 +212,21 @@ def hits_and_precision_at_k(y_true, y_pred, y_scores, k):
     for a perfect ranking whenever the probabilities all sat below the threshold -- the normal case on
     a screen with a fraction of a percent actives. Anything threshold-based belongs in TotalHits,
     Precision and Recall instead.
-    """
-    k = min(k, len(y_scores))  # Prevent index overflow
 
-    top_k_idx = np.argsort(y_scores)[::-1][:k]
-    top_k_true = np.array(y_true)[top_k_idx]
+    Returns (nan, nan) when the split holds fewer than k molecules. The top k of fewer than k rows
+    is every row, so the result would describe the split's active rate rather than the ranking:
+    before this, a 5-row split with 1 active reported precision@10 = 0.2 whether the active was
+    ranked first or last. Ties are broken pessimistically -- see _rank_order.
+    """
+    k = int(k)
+    if k <= 0 or len(y_scores) < k:
+        return float("nan"), float("nan")
+
+    top_k_idx = _rank_order(y_true, y_scores)[:k]
+    top_k_true = np.asarray(y_true)[top_k_idx]
 
     hits = int(np.sum(top_k_true == 1))
-    precision_at_k = hits / k if k else 0.0
-    return hits, precision_at_k
+    return hits, hits / k
 #-------------------------------------
 
 
@@ -207,23 +250,31 @@ def area_hits_at_k(y_true, y_score, K):
 
     Earlier hits contribute more (they're counted at every k from their rank
     to K), and total volume still matters (more hits = more terms).
+
+    nan when the split holds fewer than K molecules -- see hits_and_precision_at_k.
     """
     K = int(K)
-    if K <= 0 or len(y_true) == 0:
-        return 0
-    K = min(K, len(y_true))
-    order = np.argsort(y_score)[::-1]
-    y_sorted = np.asarray(y_true)[order][:K].astype(int)
+    if K <= 0 or len(y_true) < K:
+        return float("nan")
+    order = _rank_order(y_true, y_score)
+    y_sorted = np.asarray(y_true).astype(int)[order][:K]
     return int(np.cumsum(y_sorted).sum())
 
 
 def area_hits_at_k_norm(y_true, y_score, K):
-    """Normalized cumulative-hits area in [0, 1] (raw / ideal)."""
+    """Normalized cumulative-hits area in [0, 1] (raw / ideal).
+
+    The ideal is built from ALL actives in the split, not just those inside the top K, so a
+    model that finds few actives cannot normalize its way to 1.0.
+    """
+    raw = area_hits_at_k(y_true, y_score, K)
+    if not np.isfinite(raw):
+        return float("nan")
     P = int(np.sum(np.asarray(y_true) == 1))
     ideal = _ideal_area_hits_at_k(P, K)
     if ideal == 0:
         return 0.0
-    return float(area_hits_at_k(y_true, y_score, K) / ideal)
+    return float(raw / ideal)
 
 
 def log_weighted_hits_at_k(y_true, y_score, K):
@@ -231,32 +282,36 @@ def log_weighted_hits_at_k(y_true, y_score, K):
 
     Gives more weight to early ranks than plain area while still rewarding
     total volume. Raw value (not normalized).
+
+    nan when the split holds fewer than K molecules -- see hits_and_precision_at_k.
     """
     K = int(K)
-    if K <= 0 or len(y_true) == 0:
-        return 0.0
-    K = min(K, len(y_true))
-    order = np.argsort(y_score)[::-1]
-    y_sorted = np.asarray(y_true)[order][:K].astype(int)
+    if K <= 0 or len(y_true) < K:
+        return float("nan")
+    order = _rank_order(y_true, y_score)
+    y_sorted = np.asarray(y_true).astype(int)[order][:K]
     cum = np.cumsum(y_sorted)
     weights = 1.0 / np.log2(np.arange(1, K + 1) + 1)
     return float(np.sum(cum * weights))
 
 
 def ndcg_at_k(y_true, y_score, K):
-    """Standard NDCG@K with binary relevance, in [0, 1]."""
+    """Standard NDCG@K with binary relevance, in [0, 1].
+
+    nan when the split holds fewer than K molecules -- see hits_and_precision_at_k.
+    """
     K = int(K)
-    if K <= 0 or len(y_true) == 0:
-        return 0.0
-    K = min(K, len(y_true))
+    if K <= 0 or len(y_true) < K:
+        return float("nan")
     y_arr = np.asarray(y_true).astype(int)
     P = int(np.sum(y_arr == 1))
     if P == 0:
         return 0.0
-    order = np.argsort(y_score)[::-1]
+    order = _rank_order(y_arr, y_score)
     y_sorted = y_arr[order][:K]
     discounts = 1.0 / np.log2(np.arange(1, K + 1) + 1)
     dcg = float(np.sum(y_sorted * discounts))
+    # Ideal counts ALL actives in the split (capped at K), not only those found inside the top K.
     ideal_K = min(P, K)
     ideal_dcg = float(np.sum(discounts[:ideal_K]))
     if ideal_dcg == 0:
@@ -264,28 +319,89 @@ def ndcg_at_k(y_true, y_score, K):
     return dcg / ideal_dcg
 
 
-def bedroc_at_k(y_true, y_score, K, alpha=20.0):
-    """BEDROC-style early-rank-weighted score restricted to top-K, in [0, 1].
+def enrichment_at_k(y_true, y_score, k):
+    """ef@k = (hits@k / k) / (actives / rows). 1.0 = random, higher = better.
 
-    For every hit at rank r in top-K: contribution = exp(-alpha * r / K).
-    Score = sum_of_contributions / ideal_sum (all P hits at the very top).
-    Aggressive front-loading: rank 1 is worth ~3x rank 50 (alpha=20, K=500).
+    How many times richer in actives the top k is than the split as a whole. This is the metric
+    to compare ACROSS splits: hits@k and precision@k cannot be, because cluster-held-out folds
+    routinely differ two- or threefold in active rate, so the same hits@500 means different
+    things on different folds. ef@k divides that rate out.
+
+    nan when the split holds fewer than k rows (see hits_and_precision_at_k) or has no actives.
     """
-    K = int(K)
-    if K <= 0 or len(y_true) == 0:
-        return 0.0
-    K = min(K, len(y_true))
-    order = np.argsort(y_score)[::-1][:K]
-    y_top = np.asarray(y_true)[order].astype(int)
-    P = int(np.sum(y_top == 1))
-    if P == 0:
-        return 0.0
-    hit_ranks = np.where(y_top == 1)[0] + 1  # 1-indexed
-    score = float(np.sum(np.exp(-alpha * hit_ranks / K)))
-    ideal = float(np.sum(np.exp(-alpha * np.arange(1, P + 1) / K)))
-    if ideal == 0:
-        return 0.0
-    return score / ideal
+    y_true = np.asarray(y_true).astype(int)
+    n = len(y_true)
+    k = int(k)
+    if k <= 0 or n < k:
+        return float("nan")
+    rate = y_true.sum() / n
+    if rate == 0:
+        return float("nan")
+    hits, _ = hits_and_precision_at_k(y_true, None, y_score, k)
+    if not np.isfinite(hits):
+        return float("nan")
+    return float((hits / k) / rate)
+
+
+def hits_ci(hits, k, conf=0.95):
+    """Two-sided Clopper-Pearson interval on hits@k, returned as counts (lo, hi).
+
+    Answers "how much of this number is luck?". With a handful of actives the answer is: most of
+    it. hits@500 = 9 carries a 95% interval of about [4, 17], so a model scoring 9 and one
+    scoring 6 are not distinguishable -- yet sorting on HitsAt500 will still rank one above the
+    other and write it to BestModels/. Read the interval before believing a ranking.
+
+    Non-overlapping intervals do prove a difference; OVERLAPPING ONES DO NOT PROVE SAMENESS. Two
+    models rank the same molecules, so a paired test over the rows where they disagree is far
+    more sensitive than comparing two independent intervals.
+
+    Clopper-Pearson treats the top k as a binomial sample. The actives are really a fixed finite
+    set, so the true interval is somewhat TIGHTER than this -- the width is conservative, which
+    is the safe direction for deciding whether two models differ. Also note this covers sampling
+    noise ONLY; it says nothing about chemical-series variation, for which the fold-to-fold
+    spread (the CV_*_std columns) is the better guide.
+    """
+    from scipy.stats import beta  # scipy ships with scikit-learn, already a hard dependency
+
+    k = int(k)
+    if k <= 0 or not np.isfinite(hits):
+        return float("nan"), float("nan")
+    h = int(hits)
+    a = (1.0 - conf) / 2.0
+    lo = 0.0 if h <= 0 else float(beta.ppf(a, h, k - h + 1))
+    hi = 1.0 if h >= k else float(beta.ppf(1.0 - a, h + 1, k - h))
+    return lo * k, hi * k
+
+
+def bedroc(y_true, y_score, alpha=20.0):
+    """BEDROC (Truchon & Bayly 2007) over the WHOLE ranking, in [0, 1].
+
+    One number for how far forward the actives sit, with alpha setting how much the front of the
+    list counts: at alpha=20 roughly 80% of the score comes from the first 100/alpha = 5% of the
+    ranking. 1.0 is a perfect ranking and 0.0 the worst. Random is NOT 0.5 -- its expected value
+    falls with the active rate (about 0.06 at 1% actives, alpha=20) -- so compare models on one
+    split rather than comparing the number to a half.
+
+    This REPLACES the previous `bedroc_at_k`, which was wrong: it took the actives found inside
+    the top K as its own ideal, so the denominator shrank with the numerator. A model that put
+    one active at rank 1 and missed the other nineteen scored a perfect 1.0, identical to a model
+    that found all twenty. It was a model-selection sort key while saturating at 1.0.
+    """
+    y_true = np.asarray(y_true).astype(int)
+    y_score = np.asarray(y_score, dtype=float)
+    n, n_pos = len(y_true), int(y_true.sum())
+    if n == 0 or n_pos == 0 or n_pos == n:
+        return float("nan")
+    order = _rank_order(y_true, y_score)
+    rank_of = np.empty(n, dtype=np.int64)
+    rank_of[order] = np.arange(1, n + 1)  # 1-indexed rank per molecule
+    ranks = rank_of[y_true == 1]
+    ra = n_pos / n
+    rie_sum = float(np.sum(np.exp(-alpha * ranks / n)))
+    random_sum = ra * (1.0 - np.exp(-alpha)) / (np.exp(alpha / n) - 1.0)
+    rie = rie_sum / random_sum
+    scale = ra * np.sinh(alpha / 2.0) / (np.cosh(alpha / 2.0) - np.cosh(alpha / 2.0 - alpha * ra))
+    return float(rie * scale + 1.0 / (1.0 - np.exp(alpha * (1.0 - ra))))
 
 
 def calculate_metrics(X_test, y_test, y_pred, y_proba, area_hits_K=500, regression_target=None):
@@ -320,7 +436,23 @@ def calculate_metrics(X_test, y_test, y_pred, y_proba, area_hits_K=500, regressi
     area_hits_K_norm_val = area_hits_at_k_norm(y_test_array, y_proba_array, K)
     log_weighted_K = log_weighted_hits_at_k(y_test_array, y_proba_array, K)
     ndcg_K = ndcg_at_k(y_test_array, y_proba_array, K)
-    bedroc_K = bedroc_at_k(y_test_array, y_proba_array, K, alpha=20.0)
+    # Whole-ranking BEDROC: no longer restricted to the top K, so no "_at{K}" in the column name.
+    bedroc_a20 = bedroc(y_test_array, y_proba_array, alpha=20.0)
+    tied_at_K = n_tied_at_k(y_proba_array, K)
+
+    # Enrichment factor: the only top-K family comparable ACROSS splits with different active
+    # rates, which cluster-held-out folds always have. 1.0 = random.
+    ef_50 = enrichment_at_k(y_test_array, y_proba_array, 50)
+    ef_100 = enrichment_at_k(y_test_array, y_proba_array, 100)
+    ef_200 = enrichment_at_k(y_test_array, y_proba_array, 200)
+    ef_500 = enrichment_at_k(y_test_array, y_proba_array, 500)
+    ef_K = enrichment_at_k(y_test_array, y_proba_array, K)
+
+    # Sampling interval on hits at the configured K, so a ranking built on HitsAt{K} can be
+    # checked against how much of that number is luck.
+    hits_K, _ = hits_and_precision_at_k(y_test_array, y_pred_array, y_proba_array, K)
+    ci_low, ci_high = hits_ci(hits_K, K)
+    active_rate = float(np.mean(y_test_array == 1)) if len(y_test_array) else float("nan")
 
     metrics = {
         "Accuracy": accuracy_score(y_test_array, y_pred_array),
@@ -354,8 +486,28 @@ def calculate_metrics(X_test, y_test, y_pred, y_proba, area_hits_K=500, regressi
         f"AreaHitsAt{K}_norm": area_hits_K_norm_val,
         f"LogWeightedHitsAt{K}": log_weighted_K,
         f"NDCG_at_{K}": ndcg_K,
-        f"BEDROC_alpha20_at{K}": bedroc_K,
+        # Whole-ranking BEDROC — K-independent, so the column name carries no K. The old
+        # top-K form (BEDROC_alpha20_at{K}) was self-normalizing and saturated at 1.0.
+        "BEDROC_alpha20": bedroc_a20,
+        # Diagnostic: molecules sharing the score on the top-K boundary. Large = the top-K
+        # columns above are mostly tie-breaking policy, so lean on BEDROC/AUC-ROC instead.
+        f"TiedAt{K}": tied_at_K,
+        # Enrichment factor = (hits@k / k) / active rate. 1.0 = random. Compare folds on THESE,
+        # not on HitsAt* / PrecisionAt*, which are not comparable across differing active rates.
+        "EnrichmentAt50": ef_50,
+        "EnrichmentAt100": ef_100,
+        "EnrichmentAt200": ef_200,
+        "EnrichmentAt500": ef_500,
+        # 95% Clopper-Pearson interval on HitsAt{K}, as counts. If two models' intervals overlap
+        # the ranking between them is not meaningful -- see hits_ci. Conservative (slightly wide).
+        f"HitsAt{K}_CI_low": ci_low,
+        f"HitsAt{K}_CI_high": ci_high,
+        # Needed to interpret the enrichment columns and to compare splits at all.
+        "ActiveRate": active_rate,
     }
+
+    # Enrichment at the configured K, when K is not already one of the fixed four above.
+    metrics.setdefault(f"EnrichmentAt{K}", ef_K)
 
     # Regression-only metrics. Populated when caller (regressor path in
     # evaluate_model) supplies the continuous true targets via regression_target.
@@ -385,11 +537,22 @@ def calculate_metrics(X_test, y_test, y_pred, y_proba, area_hits_K=500, regressi
 # PPV = ---------------------------------
 #       (True Positives + False Positives)
 def plate_ppv(y, y_pred, top_n: int = 128):
-    y_pred = np.atleast_1d(y_pred)
-    y = np.atleast_1d(y)
-    _tmp = np.vstack((y, y_pred)).T[y_pred.argsort()[::-1]][:top_n, :]
-    _tmp = _tmp[np.where(_tmp[:, 1] > 0.5)[0]].copy()
-    return np.sum(_tmp[:, 0]) / len(_tmp)
+    """Hit rate among the top_n scored molecules that also clear 0.5 -- one plate's worth.
+
+    Returns nan when nothing clears 0.5, which is the normal case on a sub-1% screen: you would
+    plate nothing, so the metric is undefined. It previously divided by zero and returned nan
+    anyway, with a RuntimeWarning; this states it. Callers averaging across folds must skip
+    non-finite values (see cross_validate_and_save_models) or the mean becomes nan.
+
+    Ties are broken pessimistically -- see _rank_order.
+    """
+    y = np.atleast_1d(np.asarray(y)).astype(int)
+    y_pred = np.atleast_1d(np.asarray(y_pred, dtype=float))
+    order = _rank_order(y, y_pred)[:top_n]
+    keep = y_pred[order] > 0.5
+    if not keep.any():
+        return float("nan")
+    return float(y[order][keep].sum() / keep.sum())
 
 
 def diverse_plate_ppv(y, y_pred, clusters: list, top_n_per_group: int = 15):

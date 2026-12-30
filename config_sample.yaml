@@ -256,13 +256,38 @@ modelselection_basis: 'cv' # 'cv' to select models based on crossvalidation_colu
 cv_radar_threshold: 0.2   # Probability cutoff used to recompute CV radar metrics from CVResults/*_mean_predictions_sorted.parquet.
 test_radar_threshold: 0.2 # Probability cutoff used to recompute Test radar metrics from Predictions/*_predictions_sorted.parquet.
 # K used by the area / weighted ranking metrics (AreaHitsAtK, AreaHitsAtK_norm,
-# LogWeightedHitsAtK, NDCG_at_K, BEDROC_alpha20_atK). The column lists below use
-# 'K' as a placeholder; config_utils.read_config substitutes this value into them
-# at load time, so changing area_hits_K alone is enough.
+# LogWeightedHitsAtK, NDCG_at_K). The column lists below use 'K' as a placeholder;
+# config_utils.read_config substitutes this value into them at load time, so changing
+# area_hits_K alone is enough.
+# NOTE: BEDROC_alpha20 is NOT one of them. It is computed over the whole ranking and takes no K,
+# so its column name carries no K. The old top-K column BEDROC_alpha20_atK no longer exists:
+# it was self-normalizing (ideal built from the actives found inside the top K only) and returned
+# 1.0 for a model that found 1 of 20 actives. Any config still naming it will be warned about and
+# the column skipped when selecting models — replace it with Test_/CV_BEDROC_alpha20.
+#
+# Other columns in results.csv worth knowing about when choosing what to sort on:
+#   EnrichmentAt{50,100,200,500}  (hits@k / k) / active rate. 1.0 = random. The ONLY top-K family
+#       comparable across splits with different active rates, which cluster folds always have —
+#       sort cluster-held-out CV on these rather than on CV_HitsAt*. It still has a rate-dependent
+#       ceiling (max ef@k = min(k, actives)/k / rate), so it is far more comparable than hits@k
+#       but not perfectly so.
+#   ActiveRate                    actives / rows for the split; needed to read the enrichment above.
+#   HitsAt{K}_CI_low / _CI_high   95% interval on HitsAt{K} as counts. If two models' intervals
+#       overlap, the ranking between them is noise: at K=500, hits of 9 give [4.1, 16.9], so 9 and
+#       6 are the same model. Below ~30 hits you need roughly a 2–3x difference to be real.
+#   CV_<metric>_std               fold-to-fold spread of each CV metric (ddof=1). The better guide
+#       of the two, because it sees chemical-series variation across folds that the analytic
+#       interval above cannot. Large std next to a small mean difference = do not trust the order.
+#   CV_n_folds                    folds that ran. CV_<metric>_n_folds appears only for metrics some
+#       fold could not define (PlatePPV with nothing over 0.5, top-K on a fold under K rows).
+#   TiedAt{K}                     molecules sharing the top-K boundary score. 1 = clean break; a
+#       large value means the top-K columns are mostly tie-breaking policy, so prefer BEDROC/AUC.
+# Do NOT put _std, _CI_low, _CI_high, ActiveRate or TiedAt columns in the sort lists below: they
+# are diagnostics to read, and sorting on them descending would select the WORST models.
 area_hits_K: 500
 # 'K' below is a placeholder auto-replaced with the value of area_hits_K (e.g. K=500 -> Test_AreaHitsAt500).
-evaluation_column: [Test_AreaHitsAtK, Test_AreaHitsAtK_norm, Test_LogWeightedHitsAtK, Test_NDCG_at_K, Test_BEDROC_alpha20_atK, Test_HitsAt200, Test_HitsAt500, Test_HitsAt100, Test_HitsAt50, Test_PrecisionAt200, Test_PrecisionAt500, Test_TotalHits, Test_F1 Score, Test_Precision, Test_Recall, Test_Accuracy, Test_PlatePPV]
-crossvalidation_column: [CV_AreaHitsAtK, CV_AreaHitsAtK_norm, CV_LogWeightedHitsAtK, CV_NDCG_at_K, CV_BEDROC_alpha20_atK, CV_HitsAt200, CV_HitsAt500, CV_HitsAt100, CV_HitsAt50, CV_PrecisionAt200, CV_PrecisionAt500, CV_TotalHits, CV_F1Score, CV_Precision, CV_Recall, CV_Accuracy, CV_PlatePPV]
+evaluation_column: [Test_AreaHitsAtK, Test_AreaHitsAtK_norm, Test_LogWeightedHitsAtK, Test_NDCG_at_K, Test_BEDROC_alpha20, Test_HitsAt200, Test_HitsAt500, Test_HitsAt100, Test_HitsAt50, Test_PrecisionAt200, Test_PrecisionAt500, Test_TotalHits, Test_F1Score, Test_Precision, Test_Recall, Test_Accuracy, Test_PlatePPV]
+crossvalidation_column: [CV_AreaHitsAtK, CV_AreaHitsAtK_norm, CV_LogWeightedHitsAtK, CV_NDCG_at_K, CV_BEDROC_alpha20, CV_HitsAt200, CV_HitsAt500, CV_HitsAt100, CV_HitsAt50, CV_PrecisionAt200, CV_PrecisionAt500, CV_TotalHits, CV_F1Score, CV_Precision, CV_Recall, CV_Accuracy, CV_PlatePPV]
 #==========================================================================
 
 

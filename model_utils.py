@@ -1113,14 +1113,42 @@ def cross_validate_and_save_models(config, X_train_array, Y_train_array, model_n
             f"All CV folds failed for {model_name}/{column_name}; see training_failures.csv."
         )
 
-    # Average metrics across folds, filtering per-metric None values so a metric
-    # that's undefined for some folds (e.g. RMSE/MAE/R2 on classifier runs, or
-    # AUC-ROC on a single-class fold) doesn't crash np.mean with None+None. If
-    # every fold returned None for a metric, the average is also None.
-    avg_metrics = {}
+    # Average metrics across folds, skipping values a fold could not define so a metric that's
+    # undefined for some folds doesn't crash np.mean or silently poison the mean. Undefined
+    # covers None (RMSE/MAE/R2 on classifier runs, AUC-ROC on a single-class fold) AND nan,
+    # which calculate_metrics now returns for PlatePPV when no molecule clears 0.5 and for the
+    # top-K metrics on a fold holding fewer than K rows. nan is not None, so filtering only None
+    # left a single small fold able to turn a whole CV column into nan.
+    # If every fold was undefined, the average is None.
+    def _usable(v):
+        if v is None:
+            return False
+        if isinstance(v, (int, float, np.floating, np.integer)):
+            return bool(np.isfinite(v))
+        return True
+
+    # Alongside each mean we keep the fold-to-fold spread and the number of folds it came from.
+    # The caller prefixes both with CV_, so a metric M yields CV_M, CV_M_std and CV_M_n_folds.
+    #
+    # The spread is the honest measure of whether a difference between two models is real: it
+    # captures chemical-series variation across cluster-held-out folds, which an analytic
+    # interval on a single split (HitsAt{K}_CI_low/high) cannot see. CV_HitsAt500 = 9 with
+    # CV_HitsAt500_std = 5 means 9 and 6 are the same model; with std = 0.5 it means they differ.
+    # Until now the fold values were computed here and the spread thrown away.
+    #
+    # ddof=1 (sample std, matching aircheck-benchmark-core's cv_std). It needs at least two
+    # usable folds, so the std is None when only one fold defined the metric.
+    n_folds = len(fold_metrics)
+    avg_metrics = {"n_folds": n_folds}
     for metric in fold_metrics[0]:
-        vals = [f[metric] for f in fold_metrics if f.get(metric) is not None]
+        vals = [f[metric] for f in fold_metrics if _usable(f.get(metric))]
         avg_metrics[metric] = float(np.mean(vals)) if vals else None
+        avg_metrics[f"{metric}_std"] = float(np.std(vals, ddof=1)) if len(vals) > 1 else None
+        # Only emitted where it differs from n_folds, i.e. where some fold could not define this
+        # metric (PlatePPV with nothing over 0.5, a top-K metric on a fold holding under K rows).
+        # Those are the means worth distrusting; for everything else the column would be noise.
+        if len(vals) != n_folds:
+            avg_metrics[f"{metric}_n_folds"] = len(vals)
     return avg_metrics
 #==============================================================================
 #==============================================================================

@@ -30,7 +30,8 @@ aircheck_ml_pipeline/
 │
 ├── data_utils.py                         # Data loading, fingerprint parsing, balanced-set creation, feature fusion
 ├── model_utils.py                        # get_model / train_model, CV folds, CV training, final fit, parallel dispatcher
-├── eval_utils.py                         # evaluate_model, calculate_metrics (incl. AreaHitsAtK, NDCG, BEDROC, RMSE/MAE/R2),
+├── eval_utils.py                         # evaluate_model, calculate_metrics (incl. AreaHitsAtK, NDCG, whole-ranking BEDROC,
+│                                         #   EnrichmentAt*, HitsAt{K}_CI_low/high, RMSE/MAE/R2),
 │                                         #   test pipeline, hit-curve / p-value / enrichment / CV-curve plots
 ├── fusion_utils.py                       # select_best_models, weighted-fusion meta-learner, mean/max/weighted fusion,
 │                                         #   radar plots (standard + Precision@K), fusion hit curves
@@ -49,7 +50,8 @@ aircheck_ml_pipeline/
 ```
 {RunFolderName}/
 ├── config.yaml                                              # Snapshot of the config used for this run
-├── results.csv                                              # One row per (train, model, column) — CV_* and Test_* metrics
+├── results.csv                                              # One row per (train, model, column) — CV_* and Test_* metrics,
+│                                                            #   each CV_* metric also as CV_*_std (fold-to-fold spread)
 ├── results_selectedcolumns.csv                              # Compact summary: TrainFileName, TestFile, ColumnName,
 │                                                            #   ModelType, Test_HitsAt50/100/200/500
 ├── training_failures.csv                                    # Per-failure log (created only if any combo or fold failed):

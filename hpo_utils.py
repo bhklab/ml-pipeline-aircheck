@@ -26,20 +26,41 @@ from sklearn.metrics import (
 # Metric helpers
 # ---------------------------------------------------------------------------
 
+def _rank_order(y_true, y_score):
+    """Best-score-first order, ties broken pessimistically (actives last within a tie group).
+
+    Mirrors eval_utils._rank_order so the Optuna objective ranks exactly the way the reported
+    metrics do. Duplicated rather than imported because eval_utils imports TensorFlow at module
+    level and HPO must not depend on it; keep the two in step.
+
+    Replaces `np.argsort(y_score)[::-1]`, which reversed each tie group and so ranked the last
+    rows of the file first -- handing an uninformative constant-score trial the actives for free.
+    """
+    y_true = np.asarray(y_true).astype(int)
+    y_score = np.asarray(y_score, dtype=float)
+    return np.lexsort((y_true, -y_score))
+
+
+# NOTE on K > rows: unlike eval_utils, the helpers below keep clamping k to the split size
+# instead of returning nan. Optuna needs a finite objective -- a nan would make the trial
+# unrankable and poison the study -- and HPO folds are large enough that the clamp is not
+# reached in practice. The clamped value is NOT comparable across splits; it is only ever used
+# to rank trials within one study.
+
 def _precision_at_k(y_true, y_score, k):
     k = min(k, len(y_true))
     if k <= 0:
         return 0.0
-    order = np.argsort(y_score)[::-1][:k]
-    return float(np.sum(y_true[order] == 1) / k)
+    order = _rank_order(y_true, y_score)[:k]
+    return float(np.sum(np.asarray(y_true)[order] == 1) / k)
 
 
 def _hits_at_k(y_true, y_score, k):
     k = min(k, len(y_true))
     if k <= 0:
         return 0
-    order = np.argsort(y_score)[::-1][:k]
-    return int(np.sum(y_true[order] == 1))
+    order = _rank_order(y_true, y_score)[:k]
+    return int(np.sum(np.asarray(y_true)[order] == 1))
 
 
 def _ideal_area_hits_at_k(P, K):
@@ -50,13 +71,13 @@ def _ideal_area_hits_at_k(P, K):
 
 
 def _area_hits_at_k(y_true, y_score, K):
-    """Σ_{k=1..K} hits@k. Mirrors eval_utils.area_hits_at_k."""
+    """Σ_{k=1..K} hits@k. Mirrors eval_utils.area_hits_at_k, but clamps K (see note above)."""
     K = int(K)
     if K <= 0 or len(y_true) == 0:
         return 0
     K = min(K, len(y_true))
-    order = np.argsort(y_score)[::-1]
-    y_sorted = np.asarray(y_true)[order][:K].astype(int)
+    order = _rank_order(y_true, y_score)
+    y_sorted = np.asarray(y_true).astype(int)[order][:K]
     return int(np.cumsum(y_sorted).sum())
 
 
