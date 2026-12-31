@@ -978,9 +978,12 @@ def plot_cv_hit_curves(config, RunFolderName):
             plt.plot(ranks, cum, color=cmap(i % cmap.N), linewidth=1.2,
                      alpha=0.7, label=f'Fold {fold_num}')
 
-        # Mean-across-folds curve (bold, dark).
+        # Every held-out molecule once, scored by its mean probability over the folds it was
+        # held out in, then re-ranked. This is a mean of PREDICTIONS, not a mean of the fold
+        # curves, so it carries all the positives while each fold carries only its own share.
+        # It therefore sits above the fold lines by construction; do not read it as their average.
         plt.plot(ranks_mean, np.cumsum(y_mean), color='darkblue', linewidth=2.2,
-                 label='Mean over folds')
+                 label='All folds pooled (mean prob/molecule)')
 
         plt.xlabel('K')
         plt.ylabel('Hit@K')

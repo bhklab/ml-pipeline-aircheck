@@ -26,3 +26,7 @@ CLAUDE.md
 # folder, so once the package is published you can pip install it and delete the folder.
 /seriesfinder/
 library.pkl
+
+# Local run output and the personal configs that produce it (config.yaml is above).
+shay-sample-run/
+config_fcfp4.yaml
