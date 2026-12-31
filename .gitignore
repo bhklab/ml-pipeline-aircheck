@@ -28,5 +28,7 @@ CLAUDE.md
 library.pkl
 
 # Local run output and the personal configs that produce it (config.yaml is above).
-shay-sample-run/
+# Every run folder is created under Runs/ (see config_utils.run_folder_path), so this one line
+# covers all of them and no new run_name needs its own entry here.
+Runs/
 config_fcfp4.yaml

@@ -21,9 +21,10 @@ those columns come out nan with a message naming the step to run.
 
 `run_name` identifies the EXPERIMENT, not a single run. Every step above writes
 into that one run folder, folds are built once and reused by every later train
-run, and results accumulate:
+run, and results accumulate. Run folders live under `Runs/`, which .gitignore
+excludes as a whole, so output never needs a gitignore line of its own:
 
-    {run_name}/
+    Runs/{run_name}/
         CVFolds/            fold indices + folds_meta.json (built once)
                             fold_N_clusters.json  (cluster-folds step)
         TestClusters/       per-test-file cluster labels (cluster-test step)
@@ -47,7 +48,7 @@ from datetime import datetime
 import pandas as pd
 import yaml
 
-from config_utils import validate_config
+from config_utils import run_folder_path, validate_config
 
 
 RUNS_LOG = "runs.csv"
@@ -62,7 +63,7 @@ def load_run(config_name, step):
     even if you edit config.yaml five minutes later.
     """
     config = validate_config(config_name)
-    run_folder = os.path.join(config['run_name'])
+    run_folder = run_folder_path(config)
     os.makedirs(run_folder, exist_ok=True)
 
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -216,7 +217,7 @@ def step_status(args):
     from results_store import read_cv_results, read_test_results
 
     config = validate_config(args.config)
-    run_folder = os.path.join(config['run_name'])
+    run_folder = run_folder_path(config)
     if not os.path.isdir(run_folder):
         print(f"No run folder at {run_folder} yet.")
         return

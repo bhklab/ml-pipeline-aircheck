@@ -3,6 +3,27 @@ import pandas as pd
 import os
 from datetime import datetime
 import warnings
+
+# Every run folder lives under this one directory, so run output can be ignored by git once --
+# `Runs/` in .gitignore -- instead of needing a new line for each run_name. Run folders hold models,
+# prediction parquets and plots: output, never source, and far too big to belong in the repository.
+RUNS_ROOT_DIRNAME = "Runs"
+
+
+def run_folder_path(config):
+    """Where this config's run output goes: Runs/<run_name>.
+
+    An absolute run_name is honoured as given, for output kept outside the repository, and a
+    run_name that already starts with Runs/ is not nested twice -- so an existing folder can be
+    moved under Runs/ and keep working either way it is written.
+    """
+    run_name = str(config['run_name'])
+    if os.path.isabs(run_name):
+        return run_name
+    normalised = os.path.normpath(run_name)
+    if normalised.split(os.sep)[0] == RUNS_ROOT_DIRNAME:
+        return normalised
+    return os.path.join(RUNS_ROOT_DIRNAME, normalised)
 #==============================================================================
 def read_config(config_name):
     config = validate_config(config_name)
@@ -12,7 +33,7 @@ def read_config(config_name):
         config = yaml.safe_load(file)'''
         
 
-    RunFolderName = os.path.join(config['run_name'])
+    RunFolderName = run_folder_path(config)
     os.makedirs(RunFolderName, exist_ok=True)
 
 
