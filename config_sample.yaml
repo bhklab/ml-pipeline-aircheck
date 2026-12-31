@@ -265,7 +265,7 @@ hyperparameters:
 # only, you choose the fold count), 'cluster_all' (clusters every molecule, the data chooses the fold
 # count) or 'cluster_all_auto' ('cluster_all' with the floors picked off the ladder). The cluster
 # methods are built by core and only reachable through the folds step, not the legacy pipeline.
-cv_method: 'cluster'
+cv_method: 'cluster_all_auto'
 # Fingerprint column the cluster folds are grouped on (cluster methods only;
 # stratified folds use the label alone). Omit it and the code picks ECFP4 if the
 # file has it, else the first known descriptor -- which depends on which file is
