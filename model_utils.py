@@ -725,7 +725,11 @@ def create_cv_folds(config, RunFolderName):
         cv_splits = _build_cluster_folds(X_features, y, folds_dir)
 
     else:
-        raise ValueError(f"cv_method must be 'stratified' or 'cluster', got: {cv_method}")
+        raise ValueError(
+            f"cv_method must be 'stratified' or 'cluster' here, got: {cv_method}. This is the "
+            f"legacy in-pipeline fold builder; 'cluster_all' and 'cluster_all_auto' are built by "
+            f"aircheck-benchmark-core and only reachable through the folds step "
+            f"(run_steps.py folds), which calls folds_utils.build_folds.")
 
     with open(os.path.join(folds_dir, 'cv_splits.pkl'), 'wb') as f:
         pickle.dump(cv_splits, f)

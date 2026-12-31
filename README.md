@@ -194,23 +194,48 @@ ignore it; they are built from the label alone.
 
 ### Cluster-held-out folds come from aircheck-benchmark-core
 
-`cv_method: 'cluster'` builds its folds with `aircheck_benchmark_core.folds.cluster_positives_folds`,
-so this pipeline and the model benchmark share one implementation instead of two kept in step by
-hand. Install it from a local clone:
+Three `cv_method` values build their folds with `aircheck_benchmark_core.folds`, so this pipeline and
+the model benchmark share one implementation instead of two kept in step by hand. Install it from a
+local clone:
 
 ```bash
 pip install -e ../aircheck-benchmark-core
 ```
+
+| `cv_method` | What is clustered | Where the fold count comes from |
+|---|---|---|
+| `cluster` | the actives only | you, via `cluster_n_folds` (an upper bound) |
+| `cluster_all` | every molecule | the chemistry: one fold per cluster that clears both floors |
+| `cluster_all_auto` | every molecule | the chemistry, with the floors picked off a ladder |
+
+`cluster` draws each fold's test inactives as a random `cluster_fold_test_neg_fraction` of all
+inactives, fresh per fold, so they can repeat across folds. The `cluster_all` pair instead merges
+clusters until each holds `cluster_fold_test_pos_per_fold` actives and `cluster_fold_neg_multiple`
+times that many inactives, then makes every survivor a fold tested on **all** of its own inactives --
+so test sets differ in size between folds, and per-fold numbers are less directly comparable with
+each other than `cluster`'s are.
+
+`cluster_all_auto` walks `cluster_fold_ladder` from the most demanding rung down and takes the first
+that yields `cluster_fold_min_folds` folds. **If no rung gets there it returns plain stratified
+folds** -- no chemistry held out, scores not comparable with cluster folds -- and the run still
+succeeds. That is printed as a warning and recorded as `fold_fallback` in `folds_meta.json`; set
+`cluster_fold_fallback: null` to make it an error instead, which is the safer setting unattended.
+
+Only `bitbirch` scales past roughly 23k molecules: agglomerative and butina need the full n x n
+distance matrix, which core refuses above an 8 GB guard. The ceiling applies to however many rows are
+being clustered, so `cluster` (actives only) reaches it far later than the `cluster_all` pair (every
+molecule). All three are reachable only through the folds step; the legacy in-pipeline builder in
+`model_utils.create_cv_folds` still knows `stratified` and `cluster` alone.
 
 The defaults in `cluster_folds_core.py` are core's own. To reproduce the folds the old in-house code
 produced -- verified by exact index comparison -- set `cluster_n_folds: 10` and
 `cluster_fold_max_active_share: 1.0`, which is what those two defaulted to before; the other settings
 are unchanged. Folds built with core's defaults are **not** comparable with runs made before that
 change, so re-run the folds step and retrain rather than mixing the two. What the settings in
-`config_sample.yaml` now open up: butina and bitbirch clustering, `maxmin` test-positive picking, and
-`cluster_fold_max_active_share`, which stops one dominant cluster from being held out and leaving that
-fold with almost no actives to train on. Whatever was used is recorded in `folds_meta.json` under
-`fold_settings`, with the core version.
+`config_sample.yaml` now open up: butina and bitbirch clustering, `maxmin` test-positive picking, the
+`cluster_all` methods above, and `cluster_fold_max_active_share`, which stops one dominant cluster
+from being held out and leaving that fold with almost no actives to train on. Whatever was used is
+recorded in `folds_meta.json` under `fold_settings`, with the core version.
 
 It also fixes a real defect. The old distance matrix accumulated shared-bit counts in `uint8`, which
 wraps above 255. ECFP4 (~50 on-bits) never reaches it, but on dense fingerprints 4.8% of pairs were

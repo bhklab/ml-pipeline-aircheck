@@ -231,8 +231,42 @@ hyperparameters:
 # 'maxmin', the farthest-point pick, which spreads them across the cluster instead of letting a
 # random draw bunch them together. 'maxmin' gives different folds.
 # cluster_fold_test_pos_pick: 'random'
-cv_method: 'cluster' # 'stratified' (StratifiedKFold) or 'cluster' (Tanimoto + Agglomerative cluster-held-out folds)
-# Fingerprint column the cluster folds are grouped on (cv_method: 'cluster' only;
+#
+# -- Clustering knobs shared by all three cluster methods. Each algorithm uses only the ones that
+# apply to it and ignores the rest, so setting a butina cutoff while running agglomerative does
+# nothing. 'bitbirch' needs its own package:
+#     pip install git+https://github.com/mqcomplab/bitbirch
+# Only bitbirch scales past roughly 23k molecules: agglomerative and butina need the whole n x n
+# distance matrix, which core refuses above an 8 GB guard. That ceiling is on however many rows are
+# being clustered -- the actives for 'cluster', every molecule for the cluster_all methods.
+# cluster_fold_cutoff: 0.35                  # butina: Tanimoto distance for being a neighbour
+# cluster_fold_bitbirch_threshold: 0.65      # bitbirch: Tanimoto SIMILARITY; higher = more, tighter
+# cluster_fold_bitbirch_branching_factor: 50
+# cluster_fold_bitbirch_merge: 'diameter'    # diameter, radius, tolerance or tolerance_tough
+#
+# -- cluster_all only. Clusters are merged until each holds test_pos_per_fold actives and
+# neg_multiple times that many inactives; every cluster that survives becomes one fold, so the fold
+# count comes from the chemistry, not from a setting, and cluster_n_folds is ignored. A fold is
+# tested on ALL of its cluster's inactives, so test sets differ in size between folds.
+# cluster_fold_neg_multiple: 10         # inactives per active each cluster needs to qualify as a fold
+#
+# -- cluster_all_auto only. It walks the ladder from the most demanding rung down, taking the first
+# that yields min_folds folds; each rung is [test actives per fold, inactives per active]. Omit the
+# ladder for core's own, which is the four rungs below.
+# cluster_fold_ladder: [[200, 20], [100, 10], [50, 5], [25, 2.5]]
+# cluster_fold_min_folds: 3
+# If NO rung reaches min_folds, 'stratified' quietly returns plain stratified folds, which hold out
+# no chemistry at all and whose scores DO NOT compare with cluster folds. That is recorded as
+# fold_fallback in folds_meta.json and printed as a warning; null raises instead, which is the safer
+# setting for an unattended run.
+# cluster_fold_fallback: 'stratified'
+#
+# 'stratified' (StratifiedKFold) or one of the three cluster methods: 'cluster' (clusters the actives
+# only, you choose the fold count), 'cluster_all' (clusters every molecule, the data chooses the fold
+# count) or 'cluster_all_auto' ('cluster_all' with the floors picked off the ladder). The cluster
+# methods are built by core and only reachable through the folds step, not the legacy pipeline.
+cv_method: 'cluster'
+# Fingerprint column the cluster folds are grouped on (cluster methods only;
 # stratified folds use the label alone). Omit it and the code picks ECFP4 if the
 # file has it, else the first known descriptor -- which depends on which file is
 # listed first in train_data, so set it explicitly when fingerprints live in

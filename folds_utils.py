@@ -26,6 +26,10 @@ import pickle
 import numpy as np
 import pandas as pd
 
+# The cv_method values whose folds come from aircheck-benchmark-core, mapped to the core function
+# each one calls. Kept there so the adapter and this dispatcher cannot disagree about the names.
+from cluster_folds_core import METHODS as CLUSTER_METHODS
+
 
 FOLDS_DIRNAME = "CVFolds"
 SPLITS_FILENAME = "cv_splits.pkl"
@@ -104,7 +108,7 @@ def build_folds(config, run_folder, force=False):
         from model_utils import _build_stratified_folds
         cv_splits = _build_stratified_folds(y, n_splits=config['Nfold'])
 
-    elif cv_method == 'cluster':
+    elif cv_method in CLUSTER_METHODS:
         cluster_feature = resolve_cluster_column(config, train_path)
         print(f"Cluster CV: using '{cluster_feature}' as the clustering feature.")
         df = pd.read_parquet(train_path, columns=[cluster_feature, label_col])
@@ -129,12 +133,19 @@ def build_folds(config, run_folder, force=False):
         else:
             X_features = np.vstack(df[cluster_feature].apply(np.array).values).astype(np.float32)
         y = df[label_col].astype(int).values
-        # Built by aircheck-benchmark-core; see cluster_folds_core for why and for the settings.
-        from cluster_folds_core import build_cluster_folds
-        cv_splits, cluster_info = build_cluster_folds(X_features, y, out_dir, config)
+        # Built by aircheck-benchmark-core; see cluster_folds_core for why, for the settings, and
+        # for how the three cluster methods differ.
+        if cv_method == 'cluster':
+            from cluster_folds_core import build_cluster_folds
+            cv_splits, cluster_info = build_cluster_folds(X_features, y, out_dir, config)
+        else:
+            from cluster_folds_core import build_cluster_all_folds
+            cv_splits, cluster_info = build_cluster_all_folds(
+                X_features, y, out_dir, config, auto=(cv_method == 'cluster_all_auto'))
 
     else:
-        raise ValueError(f"cv_method must be 'stratified' or 'cluster', got: {cv_method}")
+        raise ValueError(
+            f"cv_method must be 'stratified' or one of {sorted(CLUSTER_METHODS)}, got: {cv_method}")
 
     with open(os.path.join(out_dir, SPLITS_FILENAME), 'wb') as f:
         pickle.dump(cv_splits, f)
@@ -168,8 +179,12 @@ def build_folds(config, run_folder, force=False):
         'built_at': pd.Timestamp.now().isoformat(timespec='seconds'),
         # Which implementation and settings produced these indices. Fold indices are the contract
         # every trained model is scored against, so a run folder has to say what built them.
-        'fold_builder': ('aircheck_benchmark_core.folds.cluster_positives_folds'
-                         if cv_method == 'cluster' else 'sklearn.StratifiedKFold'),
+        'fold_builder': (f"aircheck_benchmark_core.folds.{CLUSTER_METHODS[cv_method]}"
+                         if cv_method in CLUSTER_METHODS else 'sklearn.StratifiedKFold'),
+        # Non-null only when cluster_all_auto found no workable rung and returned stratified folds
+        # instead: those hold out no chemistry, so their scores do not compare with cluster folds.
+        # Recorded at the top level because a later run reads this file, not the build's console.
+        'fold_fallback': (cluster_info or {}).get('fallback'),
         'fold_settings': cluster_info,
     }
     with open(os.path.join(out_dir, META_FILENAME), 'w') as f:
