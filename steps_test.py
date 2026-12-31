@@ -198,6 +198,25 @@ def _evaluate_one(config, run_folder, run_id, row, test_path, test_file,
             'ModelPath': model_dir,
             'RunId': run_id,
         }
+        # Cluster-diversity metrics: how many distinct chemotypes the top hits span, read from
+        # TestClusters/{stem}_clusters.json, which the cluster-test step wrote once for this file.
+        # Clustering here instead would repeat it for every variant scored against the same test
+        # set. A missing or stale file gives nan columns and a message naming the step to run.
+        if str(config.get('cluster_metrics', 'N')).lower() == 'y':
+            from Clustering.cluster_cache import cluster_metrics_from_cache
+            from steps_cluster import test_clusters_path
+            smiles_column = config.get('smiles_column', 'SMILES')
+            if smiles_column in df_meta.columns:
+                metrics.update(cluster_metrics_from_cache(
+                    test_clusters_path(run_folder, test_path),
+                    df_meta[smiles_column].to_numpy(),
+                    Y_test_array, y_prob, label=f"test {test_file}"))
+                metrics["ClusterAlgorithm"] = config.get('cluster_algorithm_test',
+                                                        'agglomerative')
+            else:
+                print(f"  [cluster metrics test {test_file}] skipped: no "
+                      f"{smiles_column!r} column available")
+
         for key, value in metrics.items():
             result[f"Test_{key}"] = value
 
