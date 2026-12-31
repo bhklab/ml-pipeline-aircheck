@@ -40,40 +40,39 @@ from sklearn.metrics import (
 HIT_KS = (50, 100, 200, 500)
 
 #-------------------------------------
-def evaluate_model(model_path, X_test, y_test, area_hits_K=500,
-                   regression_threshold='median', regression_target=None,
-                   binary_threshold=0.5):
-    """Evaluate a saved model on (X_test, y_test).
+def predict_saved_model(model_path, X, binary_threshold=0.5,
+                        regression_threshold='median', chunk_size=20000):
+    """Load a saved model and predict on X. Returns (y_pred, y_proba).
+
+    This is the prediction half of evaluate_model, split out so that scoring an
+    UNLABELLED set (the screen step) runs the exact same code path as scoring a
+    labelled one -- the two cannot drift, and a fix here reaches both. Everything
+    label-dependent (the metrics) stays in evaluate_model.
 
     Classifier path (model has predict_proba):
-      y_proba = model.predict_proba(X)[:, 1]   # probability of positive class
-      y_pred  = (y_proba > binary_threshold).astype(int)   # default 0.5
+      y_proba = model.predict_proba(X)[:, 1]
+      y_pred  = (y_proba > binary_threshold).astype(int)
 
     Regressor path (no predict_proba):
       y_proba = model.predict(X)               # continuous score, used for RANKING
       y_pred  = (y_proba > threshold).astype(int)
         - threshold = median(y_proba) when regression_threshold == 'median'
         - threshold = float(regression_threshold) otherwise
-      regression_target (continuous true values) enables Test_RMSE / Test_MAE / Test_R2.
-
-    y_test stays the binary LABEL in both paths so ranking metrics
-    (HitsAt*, AreaHitsAtK, NDCG, BEDROC, ...) are comparable across model types.
     """
     if not os.path.exists(model_path):
         print(f"Error: Model file not found at '{model_path}'. Please ensure the model was saved correctly during training.")
         raise SystemExit("Terminating: Model file missing.")
 
     # Row-chunked predict: avoids LightGBM/sklearn/Keras internally allocating a
-    # 3.5+ GiB float32 cast of the whole input matrix at once. We slice X_test by
+    # 3.5+ GiB float32 cast of the whole input matrix at once. We slice X by
     # rows, run predict on each slice, concatenate.
-    chunk_size = 20000
 
     def _predict_chunks(predict_fn, two_d_out=False):
-        n = X_test.shape[0]
+        n = X.shape[0]
         outs = []
         for start in range(0, n, chunk_size):
             end = min(start + chunk_size, n)
-            outs.append(predict_fn(X_test[start:end]))
+            outs.append(predict_fn(X[start:end]))
         if not outs:
             return np.empty((0, 2) if two_d_out else (0,), dtype=np.float32)
         if two_d_out:
@@ -112,6 +111,35 @@ def evaluate_model(model_path, X_test, y_test, area_hits_K=500,
                 except (TypeError, ValueError):
                     threshold = float(np.median(y_proba))
             y_pred = (y_proba > threshold).astype(int)
+
+    return y_pred, y_proba
+#-------------------------------------
+
+
+def evaluate_model(model_path, X_test, y_test, area_hits_K=500,
+                   regression_threshold='median', regression_target=None,
+                   binary_threshold=0.5):
+    """Evaluate a saved model on (X_test, y_test).
+
+    Classifier path (model has predict_proba):
+      y_proba = model.predict_proba(X)[:, 1]   # probability of positive class
+      y_pred  = (y_proba > binary_threshold).astype(int)   # default 0.5
+
+    Regressor path (no predict_proba):
+      y_proba = model.predict(X)               # continuous score, used for RANKING
+      y_pred  = (y_proba > threshold).astype(int)
+        - threshold = median(y_proba) when regression_threshold == 'median'
+        - threshold = float(regression_threshold) otherwise
+      regression_target (continuous true values) enables Test_RMSE / Test_MAE / Test_R2.
+
+    y_test stays the binary LABEL in both paths so ranking metrics
+    (HitsAt*, AreaHitsAtK, NDCG, BEDROC, ...) are comparable across model types.
+    """
+    y_pred, y_proba = predict_saved_model(
+        model_path, X_test,
+        binary_threshold=binary_threshold,
+        regression_threshold=regression_threshold,
+    )
 
     metrics = calculate_metrics(
         X_test, y_test, y_pred, y_proba,

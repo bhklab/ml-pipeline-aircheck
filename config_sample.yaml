@@ -94,6 +94,60 @@ screen_data: [D:\screen.parquet]   # list of one or more .parquet (or .csv) path
 smiles_column: "SMILES"
 chemistry_filters: 'y' #  (N:for no, Y: for yes)
 #==========================================================================
+#
+# run_steps.py screening pipeline (screen-fingerprint -> screen ->
+# screen-select -> screen-cluster -> screen-filter).
+#
+# A screening library has NO labels, so no metrics are computed. Each selected
+# model nominates its OWN top-N by predicted probability; the nominations are
+# pooled, deduplicated, clustered, and one representative per cluster is kept.
+# This replaces the old single `average_yprob` ranking, which diluted a
+# confident model with unsure ones and hid how much the models disagreed --
+# agreement.csv now reports that instead.
+#
+# Missing fingerprint columns are added by the screen-fingerprint step into
+# <library>_withfp.parquet NEXT TO THE SOURCE LIBRARY, not in the run folder:
+# a fingerprinted library is reusable across experiments and can be far larger
+# than a run folder should hold.
+
+# Which models screen: 'cv' reads SelectedModels_CV/, 'test' reads
+# SelectedModels_Test/<test file>/. Leave screen_selection_test_file blank and
+# the FIRST entry of test_data is used.
+screen_selection_basis: 'test'     # 'cv' | 'test'
+screen_selection_test_file: ''     # blank = first entry of test_data
+
+# Fingerprints extracted if the library lacks them. Must cover the ColumnName of
+# every selected model plus screen_cluster_fingerprint; nothing cross-checks
+# that for you -- a model whose column is absent is reported and skipped.
+screen_fingerprints: ['ECFP4']
+screen_fingerprint_batch_size: 10000
+nrows_screen: 'None'               # read only the first N rows; 'None' = all
+
+# How many molecules EACH model nominates. 5 models x 1000 pools to between
+# 1000 (total agreement) and 5000 (no overlap).
+screen_top_n_per_model: 1000
+
+# Clustering of the pooled nominations.
+#   leader         sphere exclusion on score-sorted input (default, cheapest):
+#                  each pick is the best-scoring molecule not already within the
+#                  threshold of something picked, so no second "best member per
+#                  cluster" pass is needed.
+#   butina         Taylor-Butina, then the best-scoring member of each cluster.
+#   agglomerative  Jaccard-distance tree cut at the threshold (as in
+#                  code-clustering-Luca). Needs an N^2 matrix.
+screen_cluster_algorithm: 'leader'
+screen_cluster_fingerprint: 'ECFP4'   # need not match the model's training column
+
+# Jaccard DISTANCE, i.e. 1 - Tanimoto similarity: 0.65 distance == 0.35
+# similarity. Same convention as code-clustering-Luca's --distance-threshold
+# (0.68). LOWER it to cluster more tightly and get MORE representatives.
+screen_cluster_distance_threshold: 0.65
+screen_cluster_linkage: 'average'     # agglomerative only
+
+# Cap on representatives kept (highest agreement, then highest score first).
+# 0 = no cap: one per cluster, however many clusters there are.
+screen_max_representatives: 0
+#==========================================================================
 
 
 

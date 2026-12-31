@@ -109,13 +109,35 @@ def validate_config(config_path):
         'smiles_column': 'SMILES',
         'chemistry_filters': 'Y'
     }
- 
-    
+
+    # Screening defaults, filled in SILENTLY. Every other missing key warns, but
+    # these only matter to the screen-* steps: a config that never screens would
+    # otherwise print a dozen warnings on every single run.
+    screening_defaults = {
+        'screen_data': [],
+        'nrows_screen': None,
+        'screen_selection_basis': 'test',
+        'screen_selection_test_file': '',
+        'screen_fingerprints': ['ECFP4'],
+        'screen_fingerprint_batch_size': 10000,
+        'screen_top_n_per_model': 1000,
+        'screen_cluster_algorithm': 'leader',
+        'screen_cluster_fingerprint': 'ECFP4',
+        # Jaccard DISTANCE (1 - Tanimoto similarity), matching
+        # code-clustering-Luca's --distance-threshold. 0.65 distance == 0.35 similarity.
+        'screen_cluster_distance_threshold': 0.65,
+        'screen_cluster_linkage': 'average',
+        'screen_max_representatives': 0,
+    }
+
     # Set default values and warn user
     for key, default_value in default_values.items():
         if key not in config:
             config[key] = default_value
             warnings.warn(f"Config key '{key}' missing. Default value '{default_value}' has been set.")
+
+    for key, default_value in screening_defaults.items():
+        config.setdefault(key, default_value)
 
     #--------------------------------
 
@@ -128,6 +150,28 @@ def validate_config(config_path):
         
     if config.get('chemistry_filters') not in ['Y', 'N', 'n', 'y']:
         errors.append("The 'chemistry_filters' field is required in the configuration file and must be set to 'Y/y' (yes) or 'N/n' (no).")
+
+    # Validate the screening knobs. Checked even when screen_data is empty, so a
+    # typo surfaces now rather than after a library has been fingerprinted.
+    if str(config.get('screen_selection_basis')).lower() not in ['cv', 'test']:
+        errors.append("'screen_selection_basis' must be 'cv' or 'test'. Got: "
+                      f"{config.get('screen_selection_basis')}")
+
+    if str(config.get('screen_cluster_algorithm')).lower() not in [
+            'leader', 'butina', 'agglomerative']:
+        errors.append("'screen_cluster_algorithm' must be 'leader', 'butina' or "
+                      f"'agglomerative'. Got: {config.get('screen_cluster_algorithm')}")
+
+    screen_distance = config.get('screen_cluster_distance_threshold')
+    if not isinstance(screen_distance, (int, float)) or not (0 < screen_distance < 1):
+        errors.append("'screen_cluster_distance_threshold' is a Jaccard DISTANCE "
+                      "(1 - Tanimoto similarity) and must be between 0 and 1. "
+                      f"Got: {screen_distance}")
+
+    screen_top_n = config.get('screen_top_n_per_model')
+    if not isinstance(screen_top_n, int) or screen_top_n <= 0:
+        errors.append("'screen_top_n_per_model' must be a positive integer. "
+                      f"Got: {screen_top_n}")
 
     if config.get('conformal_prediction') not in ['Y', 'N', 'n', 'y']:
         errors.append("The 'conformal_prediction' field is required in the configuration file and must be set to 'Y/y' (yes) or 'N/n' (no).")

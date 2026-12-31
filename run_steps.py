@@ -12,6 +12,10 @@ several runs instead of one long pass:
     python run_steps.py test          --config config.yaml
     python run_steps.py select-test   --config config.yaml
     python run_steps.py fusion        --config config.yaml
+    python run_steps.py screen-fingerprint --config config.yaml  # if needed
+    python run_steps.py screen        --config config.yaml
+    python run_steps.py screen-select --config config.yaml
+    python run_steps.py screen-cluster --config config.yaml
 
 The two cluster-* steps build the cluster JSONs the ClustersAt{K} /
 ClusterFracAt{K} columns are read from. They are separate steps because the
@@ -37,7 +41,16 @@ excludes as a whole, so output never needs a gitignore line of its own:
         variants.csv        every variant with its recipe (derived)
         SelectedModels_CV/      top models ranked on CV
         SelectedModels_Test/    top models ranked on test, per test file
+        Fusion/             fused test predictions, per test file
+        Screen/<library>/   screening output: per-model scores, the per-model
+                            top-N, the agreement report, and the pooled
+                            nominations that clustering then reduces
         runs.csv            which invocation did what, and when
+
+Fingerprinted screening libraries are the one output written OUTSIDE the run
+folder: `<library>_withfp.parquet` is saved next to the source library, because
+it is reusable across experiments and can be far larger than a run folder should
+hold.
 """
 
 import argparse
@@ -196,6 +209,46 @@ def step_plot_fusion(args):
     run_plot_fusion(config, run_folder)
 
 
+def step_screen_fingerprint(args):
+    """Add the fingerprint columns the screening libraries are missing."""
+    from steps_screen import run_screen_fingerprint
+
+    config, run_folder, _ = load_run(args.config, 'screen-fingerprint')
+    run_screen_fingerprint(config, run_folder, force=args.force)
+
+
+def step_screen(args):
+    """Score the screening libraries with the selected models."""
+    from steps_screen import run_screen
+
+    config, run_folder, run_id = load_run(args.config, 'screen')
+    run_screen(config, run_folder, run_id)
+
+
+def step_screen_select(args):
+    """Top-N per model, the agreement report, and the pooled nominations."""
+    from steps_screen import run_screen_select
+
+    config, run_folder, _ = load_run(args.config, 'screen-select')
+    run_screen_select(config, run_folder)
+
+
+def step_screen_cluster(args):
+    """Cluster the nominations and keep one representative per cluster."""
+    from steps_screen import run_screen_cluster
+
+    config, run_folder, _ = load_run(args.config, 'screen-cluster')
+    run_screen_cluster(config, run_folder)
+
+
+def step_screen_filter(args):
+    """Chemistry filters over the screening output."""
+    from steps_screen import run_screen_filter
+
+    config, run_folder, _ = load_run(args.config, 'screen-filter')
+    run_screen_filter(config, run_folder)
+
+
 def step_plot_cv(args):
     from eval_utils import plot_cv_hit_curves
 
@@ -276,6 +329,11 @@ STEPS = {
     'plot-best': step_plot_best,
     'fusion': step_fusion,
     'plot-fusion': step_plot_fusion,
+    'screen-fingerprint': step_screen_fingerprint,
+    'screen': step_screen,
+    'screen-select': step_screen_select,
+    'screen-cluster': step_screen_cluster,
+    'screen-filter': step_screen_filter,
     'plot-cv': step_plot_cv,
     'plot-test': step_plot_test,
     'status': step_status,
@@ -299,6 +357,11 @@ def build_parser():
             "  plot-best    overlay the selected models' hit curves (test)\n"
             "  fusion       combine the selected models' test predictions\n"
             "  plot-fusion  hit curves for the fusion outputs\n"
+            "  screen-fingerprint  add missing fingerprint columns to the library\n"
+            "  screen       score the screening library with the selected models\n"
+            "  screen-select  top-N per model, agreement report, pooled nominations\n"
+            "  screen-cluster  cluster the nominations, keep one per cluster\n"
+            "  screen-filter  chemistry filters over the screening output\n"
             "  plot-cv      CV hit curves\n"
             "  plot-test    test hit curves, p-value and enrichment curves\n"
             "  status       what this run folder currently holds\n"
@@ -310,7 +373,8 @@ def build_parser():
     parser.add_argument('--force', action='store_true',
                         help="folds: rebuild them. train: retrain variants whose "
                              "recipe is already trained. cluster-folds/cluster-test: "
-                             "re-cluster splits already clustered.")
+                             "re-cluster splits already clustered. "
+                             "screen-fingerprint: rebuild the fingerprinted library.")
     parser.add_argument('--retest', action='store_true',
                         help="test: re-evaluate pairs already in test_results.csv")
     parser.add_argument('--fresh-hpo', action='store_true', dest='fresh_hpo',
