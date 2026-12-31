@@ -202,8 +202,11 @@ hand. Install it from a local clone:
 pip install -e ../aircheck-benchmark-core
 ```
 
-The defaults in `cluster_folds_core.py` reproduce the folds the old in-house code produced -- verified
-by exact index comparison -- so existing run folders stay comparable. What the settings in
+The defaults in `cluster_folds_core.py` are core's own. To reproduce the folds the old in-house code
+produced -- verified by exact index comparison -- set `cluster_n_folds: 10` and
+`cluster_fold_max_active_share: 1.0`, which is what those two defaulted to before; the other settings
+are unchanged. Folds built with core's defaults are **not** comparable with runs made before that
+change, so re-run the folds step and retrain rather than mixing the two. What the settings in
 `config_sample.yaml` now open up: butina and bitbirch clustering, `maxmin` test-positive picking, and
 `cluster_fold_max_active_share`, which stops one dominant cluster from being held out and leaving that
 fold with almost no actives to train on. Whatever was used is recorded in `folds_meta.json` under

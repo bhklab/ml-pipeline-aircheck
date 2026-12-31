@@ -208,12 +208,13 @@ hyperparameters:
 # cv_method: 'cluster' folds are built by aircheck-benchmark-core, so this pipeline and the model
 # benchmark share one implementation. Install it from this folder:
 #     pip install -e ../aircheck-benchmark-core
-# The settings below used to be hard-coded in model_utils._build_cluster_folds; their defaults are
-# exactly what that code did, so leaving them out reproduces the folds you already have. They are
-# all commented out for that reason -- uncomment only what you mean to change. Whatever is used is
-# recorded in CVFolds/folds_meta.json under fold_settings, together with the core version, because
-# fold indices are the contract every trained model is scored against.
-# cluster_n_folds: 10                   # most folds to build; fewer if the clusters run out
+# The settings below used to be hard-coded in model_utils._build_cluster_folds. Each now defaults to
+# core's own default, so leaving them all out gives what core gives on its own -- NOT the folds you
+# already have. To reproduce those, set cluster_n_folds: 10 and cluster_fold_max_active_share: 1.0
+# (the two whose defaults changed); the rest already match. Whatever is used is recorded in
+# CVFolds/folds_meta.json under fold_settings, together with the core version, because fold indices
+# are the contract every trained model is scored against.
+# cluster_n_folds: 5                    # most folds to build; fewer if the clusters run out
 # cluster_fold_algorithm: 'agglomerative'  # or 'butina', or 'bitbirch' (needs the bitbirch extra)
 # cluster_fold_n_clusters: 20           # clusters built from the positives (agglomerative)
 # cluster_fold_linkage: 'average'       # complete, average or single
@@ -223,8 +224,9 @@ hyperparameters:
 # A cluster holding more than this share of ALL actives is never used as a test set, so its actives
 # stay in every fold's training half. Without it the fold that takes a dominant cluster -- the
 # largest is taken first -- trains on almost no actives. 1.0 turns the rule off, which is what this
-# pipeline has always done; 0.5 is core's own default. Changing it CHANGES YOUR FOLDS.
-# cluster_fold_max_active_share: 1.0
+# pipeline did before the swap; 0.5 is core's default and is now what you get. Changing it CHANGES
+# YOUR FOLDS.
+# cluster_fold_max_active_share: 0.5
 # Which of a fold's cluster positives are tested: 'random' (what this pipeline has always done) or
 # 'maxmin', the farthest-point pick, which spreads them across the cluster instead of letting a
 # random draw bunch them together. 'maxmin' gives different folds.

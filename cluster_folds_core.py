@@ -11,10 +11,12 @@ Installed with, from this folder:
     pip install -e ../aircheck-benchmark-core
 
 WHY THE SWAP. Core's cluster_positives_folds is a deliberate reimplementation of what used to be
-model_utils._build_cluster_folds -- same algorithm, same defaults, same seed semantics -- so with
-the defaults below the folds are IDENTICAL, verified by exact index comparison. What core adds:
+model_utils._build_cluster_folds -- same algorithm, same seed semantics -- and run with
+cluster_n_folds: 10 and cluster_fold_max_active_share: 1.0 it reproduces the old folds EXACTLY,
+verified by index comparison. The defaults here are core's, so those two keys are now what you set
+to stay comparable with folds built before this change (see DEFAULTS, below). What core adds:
 
-  * butina and bitbirch clustering as well as agglomerative, and distance-threshold agglomerative
+  * butina and bitbirch clustering as well as agglomerative
   * test_pos_pick='maxmin', which spreads a fold's test actives across its cluster instead of
     letting a random draw bunch them together
   * max_active_share, which stops one huge cluster from being held out and leaving that fold with
