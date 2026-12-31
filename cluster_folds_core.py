@@ -24,10 +24,13 @@ the defaults below the folds are IDENTICAL, verified by exact index comparison. 
     measured wrong (335 bits recorded as 79), distances off by up to 0.377 on a 0..1 scale, and
     the clustering collapsed into one blob instead of recovering the real families.
 
-DEFAULTS REPRODUCE THE OLD FOLDS. The settings here default to what _build_cluster_folds did, not
-to core's own defaults, which differ in two places that would silently change every fold:
-n_folds (core 5, here 10) and max_active_share (core 0.5, here 1.0 = the rule off). Fold indices
-are the contract every trained model is scored against, so changing them is opt-in.
+DEFAULTS ARE CORE'S. Every setting here defaults to the value in cluster_positives_folds, so a run
+with no cluster_fold_* keys in the config gets exactly what core would give on its own. Two of them
+used to default to the old in-house values instead -- n_folds 10 (core 5) and max_active_share 1.0
+(core 0.5, i.e. the guard switched off) -- so folds built before this change will not match folds
+built after it. Set cluster_n_folds: 10 and cluster_fold_max_active_share: 1.0 in the config to get
+the old behaviour back. Fold indices are the contract every trained model is scored against, so
+re-run the folds step (and retrain) rather than mixing old folds with new ones.
 """
 
 import numpy as np
@@ -35,15 +38,15 @@ import pandas as pd
 
 
 def _settings(config):
-    """The cluster-fold settings, defaulting to what model_utils._build_cluster_folds used."""
+    """The cluster-fold settings, each defaulting to core's own default for that argument."""
     return dict(
-        n_folds=int(config.get('cluster_n_folds', 10)),
+        n_folds=int(config.get('cluster_n_folds', 5)),
         algorithm=str(config.get('cluster_fold_algorithm', 'agglomerative')),
         n_clusters=int(config.get('cluster_fold_n_clusters', 20)),
         linkage=str(config.get('cluster_fold_linkage', 'average')),
         test_pos_per_fold=int(config.get('cluster_fold_test_pos_per_fold', 100)),
         test_neg_fraction=float(config.get('cluster_fold_test_neg_fraction', 0.25)),
-        max_active_share=float(config.get('cluster_fold_max_active_share', 1.0)),
+        max_active_share=float(config.get('cluster_fold_max_active_share', 0.5)),
         test_pos_pick=str(config.get('cluster_fold_test_pos_pick', 'random')),
         seed=int(config.get('cluster_fold_seed', 42)),
     )
