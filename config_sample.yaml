@@ -402,9 +402,57 @@ seriesfinder_library_file: null       # null = one prepared library per split, c
 seriesfinder_score_th: 0.002          # how rare the MCS must be in the background (see above)
 seriesfinder_min_series_size: 3       # smallest number of compounds that counts as a series
 #==========================================================================
-# 'K' below is a placeholder auto-replaced with the value of area_hits_K (e.g. K=500 -> Test_AreaHitsAt500).
-evaluation_column: [Test_AreaHitsAtK, Test_AreaHitsAtK_norm, Test_LogWeightedHitsAtK, Test_NDCG_at_K, Test_BEDROC_alpha20, Test_HitsAt200, Test_HitsAt500, Test_HitsAt100, Test_HitsAt50, Test_PrecisionAt200, Test_PrecisionAt500, Test_TotalHits, Test_F1Score, Test_Precision, Test_Recall, Test_Accuracy, Test_PlatePPV]
-crossvalidation_column: [CV_AreaHitsAtK, CV_AreaHitsAtK_norm, CV_LogWeightedHitsAtK, CV_NDCG_at_K, CV_BEDROC_alpha20, CV_HitsAt200, CV_HitsAt500, CV_HitsAt100, CV_HitsAt50, CV_PrecisionAt200, CV_PrecisionAt500, CV_TotalHits, CV_F1Score, CV_Precision, CV_Recall, CV_Accuracy, CV_PlatePPV]
+#--------------------------------------------------------------------------
+# Selection criteria: which metrics rank the models, in priority order.
+# 'K' is replaced with area_hits_K (500). Every metric the pipeline writes is
+# catalogued in metrics.md -- these lists choose from it, they do not limit it.
+#
+# HOW THE ORDER IS USED: steps_select sorts lexicographically. The FIRST column
+# decides; the next only breaks exact ties, and so on. The @k hit counts are
+# integers and tie readily, so the entries after them do real work; the area and
+# curve metrics are continuous and effectively never tie, so leading with one
+# makes the rest decoration.
+#
+# NOT LISTED ON PURPOSE: Precision, Recall, F1Score, Accuracy and TotalHits all
+# apply the 0.5 threshold. A calibrated model on a screen whose probabilities
+# never cross it scores 0.0 on all of them while still ranking actives well (an
+# rf here gave HitsAt500 = 17 with Precision = 0.0), so ranking on them can put
+# a model that predicts nothing level with one that works. Reported, not ranked.
+#
+# The available names, from metrics.md:
+#   hits        HitsAt50 HitsAt100 HitsAt200 HitsAt500  (+ HitsAt500_CI_low/_high, TiedAt500)
+#   diversity   ClusterFracAt{50,100,200,500}  ClustersAt{50,100,200,500}   (cluster_metrics: 'Y')
+#   precision   PrecisionAt{50,100,200,500}    norm_prec_{50,100,200,500}
+#   enrichment  EnrichmentAt{50,100,200,500}   <- the one to lead with when comparing ACROSS splits
+#   ranking     AreaHitsAtK AreaHitsAtK_norm LogWeightedHitsAtK NDCG_at_K BEDROC_alpha20 AUC-ROC AUC-PR
+#   plate       PlatePPV DivPlatePPV ActiveRate
+#   threshold   Precision Recall F1Score Accuracy balanced_accuracy MCC 'Cohen Kappa' TotalHits
+#   regression  MAE RMSE R2   (nan for classifiers)
+#--------------------------------------------------------------------------
+evaluation_column: [
+  # hits paired with the share of available chemotypes they cover, 100 first
+  Test_HitsAt100, Test_ClusterFracAt100,
+  Test_HitsAt50,  Test_ClusterFracAt50,
+  Test_HitsAt200, Test_ClusterFracAt200,
+  Test_HitsAt500, Test_ClusterFracAt500,
+  # whole-ranking and area metrics
+  Test_BEDROC_alpha20, Test_NDCG_at_K, Test_LogWeightedHitsAtK,
+  Test_AreaHitsAtK_norm, Test_AreaHitsAtK,
+  # rate-independent back-stops
+  Test_EnrichmentAt100, Test_norm_prec_100,
+]
+crossvalidation_column: [
+  # hits paired with the share of available chemotypes they cover, 100 first
+  CV_HitsAt100, CV_ClusterFracAt100,
+  CV_HitsAt50,  CV_ClusterFracAt50,
+  CV_HitsAt200, CV_ClusterFracAt200,
+  CV_HitsAt500, CV_ClusterFracAt500,
+  # whole-ranking and area metrics
+  CV_BEDROC_alpha20, CV_NDCG_at_K, CV_LogWeightedHitsAtK,
+  CV_AreaHitsAtK_norm, CV_AreaHitsAtK,
+  # rate-independent back-stops
+  CV_EnrichmentAt100, CV_norm_prec_100,
+]
 #==========================================================================
 
 

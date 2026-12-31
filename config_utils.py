@@ -1,6 +1,7 @@
 import yaml
 import pandas as pd
 import os
+import re
 from datetime import datetime
 import warnings
 
@@ -275,19 +276,18 @@ def validate_config(config_path):
         area_K = 500
     config['area_hits_K'] = area_K
 
+    # The placeholder is a K that ENDS its word: 'AreaHitsAtK', 'AreaHitsAtK_norm', 'NDCG_at_K'.
+    # What precedes it varies ('AtK', 'at_K'), so only the character after it tells the
+    # placeholder from a K inside a word. Replacing every 'K' in the string instead -- which this
+    # used to do, despite a comment claiming otherwise -- turns the real column 'Cohen Kappa'
+    # into 'Cohen 500appa' and silently drops it from the ranking.
+    k_placeholder = re.compile(r'K(?![A-Za-z0-9])')
+
     def _sub_K(items):
         if not isinstance(items, list):
             return items
-        out = []
-        for s in items:
-            if isinstance(s, str):
-                # Word-boundary-ish replace: only replace 'K' when preceded by a non-letter
-                # so we don't accidentally munge other column names. The pattern is
-                # 'AtK', 'at_K', '_K' — all uppercase K following a non-letter is safe.
-                out.append(s.replace('K', str(area_K)) if 'K' in s else s)
-            else:
-                out.append(s)
-        return out
+        return [k_placeholder.sub(str(area_K), s) if isinstance(s, str) else s
+                for s in items]
 
     if 'evaluation_column' in config:
         config['evaluation_column'] = _sub_K(config['evaluation_column'])
