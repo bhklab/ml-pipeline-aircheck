@@ -14,7 +14,7 @@ import os
 
 import numpy as np
 
-from data_utils import load_data, fuse_columns
+from data_utils import load_data, fuse_columns, stack_features
 from folds_utils import check_folds_apply, load_folds
 from model_utils import (
     get_model,
@@ -188,7 +188,7 @@ def _load_column(config, train_path, column_name, label_column_train,
         X_df = X_df.iloc[kept_index]
         Y_df = Y_df.iloc[kept_index]
 
-    X_array = np.stack(X_df[column_name])
+    X_array = stack_features(X_df[column_name], column_name)
     Y_binary = np.stack(Y_df.iloc[:, 0])
 
     Y_regression = None

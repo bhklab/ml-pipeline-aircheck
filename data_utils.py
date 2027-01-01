@@ -4,6 +4,64 @@ import os
 import shutil
 
 
+# Fingerprints whose counts do not fit in a uint8, so their feature matrices are built at
+# float32 instead. Every other fingerprint in FP_CATALOGUE stays well inside 0..255 -- the
+# observed maxima are ECFP4/6 10, TOPTOR 7, ATOMPAIR 12, FCFP4/6 17, MACCS and RDK binary --
+# while AVALON reaches 72 on 25 molecules and is expected to pass 255 on a real library.
+# Matched as a substring so a fused column ("ECFP4-AVALON") is caught too: fusion concatenates
+# its parts, and numpy would widen the whole matrix to the widest part anyway.
+WIDE_COUNT_FINGERPRINTS = ("AVALON",)
+
+
+def feature_dtype(column_name):
+    """uint8 for a fingerprint whose counts fit in a byte, float32 for one that does not."""
+    name = str(column_name).upper()
+    return np.float32 if any(w in name for w in WIDE_COUNT_FINGERPRINTS) else np.uint8
+
+
+def stack_features(series, column_name, batch_size=10000):
+    """Stack a Series of 1-D arrays into the narrowest feature matrix the column can hold.
+
+    uint8 is a quarter the memory of float32 and holds any count a fingerprint other than
+    AVALON produces, so the dtype follows the column name (see feature_dtype). Built in
+    chunks, like stack_to_uint8, so the float32 source never exists whole.
+
+    Raises on a count above 255 in a uint8 column rather than letting it wrap: 256 would
+    become 0, reading as "this substructure is absent" for the most repetitive feature of the
+    molecule, with nothing in the log to say so. If this fires, add the fingerprint to
+    WIDE_COUNT_FINGERPRINTS. A failed fingerprint is stored as 'nan' by the extractor and
+    cannot be held by an integer dtype, so those rows are counted and reported; they become
+    zeros, which is what the uint8 paths have always done with them.
+    """
+    dtype = feature_dtype(column_name)
+    n_rows = len(series)
+    if n_rows == 0:
+        return np.empty((0, 0), dtype=dtype)
+    n_bits = len(series.iloc[0])
+    out = np.empty((n_rows, n_bits), dtype=dtype)
+    n_missing = 0
+    for start in range(0, n_rows, batch_size):
+        end = min(start + batch_size, n_rows)
+        chunk = np.stack(series.iloc[start:end].values)
+        if dtype is np.uint8:
+            finite = np.isfinite(chunk)
+            if not finite.all():
+                n_missing += int((~finite.all(axis=1)).sum())
+                chunk = np.where(finite, chunk, 0)
+            peak = chunk.max() if chunk.size else 0
+            if peak > 255:
+                raise ValueError(
+                    f"Column '{column_name}' holds a count of {peak:.0f}, which does not fit "
+                    f"in uint8 and would wrap to {int(peak) % 256}. Add its fingerprint to "
+                    f"data_utils.WIDE_COUNT_FINGERPRINTS so it is built at float32.")
+        out[start:end] = chunk.astype(dtype)
+    if n_missing:
+        print(f"  [{column_name}] {n_missing} row(s) have an unparseable fingerprint stored as "
+              f"nan; their features are all zeros and the model will score them as ordinary "
+              f"molecules.")
+    return out
+
+
 def stack_to_uint8(series, batch_size=10000):
     """Stack a pandas Series of 1-D numpy arrays into an (N_rows, N_bits) uint8 matrix,
     built in chunks so we never allocate the whole float32 source at once.

@@ -16,7 +16,7 @@ import os
 import numpy as np
 import pandas as pd
 
-from data_utils import fuse_columns, load_data, stack_to_uint8
+from data_utils import fuse_columns, load_data, stack_features
 from results_store import read_cv_results, tested_pairs, upsert_test_row
 from variant_utils import artifact_prefix
 
@@ -119,7 +119,7 @@ def _load_test_column(config, test_path, column_name, label_column_test,
 
     Y_test_array = np.stack(Y_df.iloc[:, 0])
     # uint8 stacking keeps a big fingerprint matrix near 1 GiB instead of 3.5.
-    X_test_array = stack_to_uint8(X_df[column_name])
+    X_test_array = stack_features(X_df[column_name], column_name)
     del X_df
 
     smiles_column = config.get('smiles_column', 'SMILES')

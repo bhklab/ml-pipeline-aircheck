@@ -382,7 +382,7 @@ def _load_screen_column(config, library_path, available, column_name, nrows):
     stored in the file.
     """
     from data_utils import (convert_columns_to_array, fuse_columns,
-                            read_parquet_file, stack_to_uint8)
+                            read_parquet_file, stack_features)
 
     if column_name in available:
         df = read_parquet_file(library_path, columns=[column_name], nrows=nrows)
@@ -401,7 +401,7 @@ def _load_screen_column(config, library_path, available, column_name, nrows):
             print(f"  {column_name}: fusing {desired} did not produce it; skipped.")
             return None
 
-    X = stack_to_uint8(df[column_name])
+    X = stack_features(df[column_name], column_name)
     del df
     return X
 
@@ -478,8 +478,17 @@ def _pool_nominations(tops):
     """
     pooled = None
     for prefix, frame in tops.items():
-        piece = frame.rename(columns={'rank': f"{prefix}_rank",
-                                      'y_prob': f"{prefix}_prob"})
+        # A library can hold the same SMILES on more than one row, and then one
+        # model's top-N contains it twice. That is ONE nomination, not two: keep
+        # the first (the top-N is already sorted, so that is the better rank).
+        # Left in, the outer merge below would also multiply the duplicate out
+        # across models.
+        deduped = frame.drop_duplicates(subset='SMILES', keep='first')
+        if len(deduped) < len(frame):
+            print(f"  {prefix}: {len(frame) - len(deduped)} duplicate SMILES in "
+                  f"its top-N collapsed to one nomination each")
+        piece = deduped.rename(columns={'rank': f"{prefix}_rank",
+                                        'y_prob': f"{prefix}_prob"})
         pooled = piece if pooled is None else pooled.merge(piece, on='SMILES',
                                                            how='outer')
 
@@ -579,14 +588,25 @@ def run_screen_cluster(config, run_folder):
         if not fps:
             print("  no fingerprints found for the nominated molecules; skipped.")
             continue
-        if len(found) < len(nominations):
-            print(f"  {len(nominations) - len(found)} nomination(s) had no "
-                  f"fingerprint in the library and are left out.")
 
-        frame = nominations[nominations['SMILES'].isin(found)].copy()
-        # Align the frame to the fingerprint order exactly, so positions match.
-        frame['_pos'] = frame['SMILES'].map({s: i for i, s in enumerate(found)})
-        frame = frame.sort_values('_pos', kind='mergesort').reset_index(drop=True)
+        # Build the frame FROM the fingerprint order, so it is 1:1 with `fps` by
+        # construction. Selecting out of `nominations` instead would silently
+        # desynchronise whenever the two differ in length -- a duplicated SMILES
+        # is enough -- and the positional indexing below would then be wrong.
+        unique = nominations.drop_duplicates(subset='SMILES', keep='first')
+        if len(unique) < len(nominations):
+            print(f"  {len(nominations) - len(unique)} duplicate SMILES row(s) in "
+                  f"{NOMINATIONS_CSV} collapsed to one each")
+        missing = len(unique) - len(found)
+        if missing > 0:
+            print(f"  {missing} nomination(s) had no fingerprint in the library "
+                  f"and are left out.")
+
+        frame = pd.DataFrame({'SMILES': found}).merge(unique, on='SMILES', how='left')
+        if len(frame) != len(fps):
+            print(f"  cannot align {len(frame)} nominations to {len(fps)} "
+                  f"fingerprints; skipped.")
+            continue
         scores = frame['best_prob'].astype(float).values
 
         if algorithm == 'leader':
@@ -603,7 +623,6 @@ def run_screen_cluster(config, run_folder):
         frame['cluster_size'] = frame['cluster_id'].map(sizes).astype(int)
         frame['is_representative'] = False
         frame.loc[frame.index[picks], 'is_representative'] = True
-        frame.drop(columns=['_pos'], inplace=True)
 
         representatives = frame[frame['is_representative']].copy()
         representatives = representatives.sort_values(
@@ -684,6 +703,12 @@ def _cluster_leader(fps, scores, threshold):
     """
     from rdkit import DataStructs
     from rdkit.SimDivFilters import rdSimDivPickers
+
+    if len(scores) != len(fps):
+        raise ValueError(
+            f"{len(scores)} scores for {len(fps)} fingerprints: the caller must "
+            f"pass them aligned one-to-one (a duplicated SMILES is the usual cause)."
+        )
 
     order = np.argsort(-scores, kind='mergesort')
     ordered = [fps[i] for i in order]

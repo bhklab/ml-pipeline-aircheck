@@ -686,11 +686,11 @@ def test_pipeline(config,
                 # Load test data
                 X_test, Y_test = load_data(test_path, [column_name], label_column_test, nrows_test)
             Y_test_array = np.stack(Y_test.iloc[:, 0])
-            # Chunked uint8 stack — avoids the 3.5+ GiB float32 allocation that
-            # crashes on memory-tight machines for big test files. Safe for binary
-            # fingerprints and counts <= 255; see data_utils.stack_to_uint8.
-            from data_utils import stack_to_uint8
-            X_test_array = stack_to_uint8(X_test[column_name])
+            # Chunked narrow stack — avoids the 3.5+ GiB float32 allocation that
+            # crashes on memory-tight machines for big test files. uint8 unless the
+            # column's counts need more; see data_utils.stack_features.
+            from data_utils import stack_features
+            X_test_array = stack_features(X_test[column_name], column_name)
             # Only drop X_test if we loaded it fresh in THIS iteration (no-fusion
             # path). When feature fusion is on, X_test is loaded once outside the
             # inner loop and reused across rows — deleting it here would break

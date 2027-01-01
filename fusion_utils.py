@@ -617,13 +617,15 @@ def fusion_pipeline(config,
             # Load test data — read all base columns at once
             X_test, Y_test = load_data(test_path, base_cols, label_column_test, nrows_test)
             Y_test_array = np.stack(Y_test.iloc[:, 0])
-            # Chunked uint8 stack — same OOM avoidance as in eval_utils.test_pipeline.
-            from data_utils import stack_to_uint8
+            # Chunked narrow stack — same OOM avoidance as in eval_utils.test_pipeline.
+            # Concatenating parts of different dtypes widens the whole matrix to the
+            # widest of them, which is numpy's doing and the right answer here.
+            from data_utils import stack_features
             if len(base_cols) == 1:
-                X_test_array = stack_to_uint8(X_test[base_cols[0]])
+                X_test_array = stack_features(X_test[base_cols[0]], base_cols[0])
             else:
                 X_test_array = np.concatenate(
-                    [stack_to_uint8(X_test[c]) for c in base_cols], axis=1
+                    [stack_features(X_test[c], c) for c in base_cols], axis=1
                 )
             # Try to get SMILES column from file, otherwise from X_test if present
             if str(test_path).lower().endswith(".parquet"):

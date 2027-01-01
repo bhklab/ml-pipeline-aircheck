@@ -29,6 +29,7 @@ import pandas as pd
 # The cv_method values whose folds come from aircheck-benchmark-core, mapped to the core function
 # each one calls. Kept there so the adapter and this dispatcher cannot disagree about the names.
 from cluster_folds_core import METHODS as CLUSTER_METHODS
+from data_utils import stack_features
 
 
 FOLDS_DIRNAME = "CVFolds"
@@ -125,13 +126,17 @@ def build_folds(config, run_folder, force=False):
                   f"missing '{cluster_feature}' or '{label_col}'; the surviving "
                   f"positions are saved to {KEPT_INDEX_FILENAME}.")
 
+        # Decoded per row at float32 because the extractor stores a failed fingerprint as 'nan',
+        # which no integer dtype can hold, then stacked down to uint8 -- a quarter the memory for
+        # counts that never pass 255. Core binarizes and upcasts to int32 in tanimoto_distance and
+        # maxmin_pick before any arithmetic, so the narrow dtype cannot overflow there.
         first_val = df[cluster_feature].iloc[0]
         if isinstance(first_val, str):
-            X_features = np.vstack(df[cluster_feature].apply(
-                lambda x: np.fromstring(x, sep=',', dtype=np.float32)
-            ).values)
+            rows = df[cluster_feature].apply(
+                lambda x: np.fromstring(x, sep=',', dtype=np.float32))
         else:
-            X_features = np.vstack(df[cluster_feature].apply(np.array).values).astype(np.float32)
+            rows = df[cluster_feature].apply(lambda x: np.asarray(x, dtype=np.float32))
+        X_features = stack_features(rows, cluster_feature)
         y = df[label_col].astype(int).values
         # Built by aircheck-benchmark-core; see cluster_folds_core for why, for the settings, and
         # for how the three cluster methods differ.
